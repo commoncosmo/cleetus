@@ -413,7 +413,9 @@ async function taskApprovalPages() {
         tool="task"
         summary="task(explore): Read records"
         details={details}
-        onResolve={(action) => actions.push(String(action))}
+        onResolve={(action) => {
+          actions.push(String(action));
+        }}
       />,
       { stdout: asStdout(tty), stdin: stdin as unknown as NodeJS.ReadStream, patchConsole: false },
     );
@@ -449,8 +451,44 @@ async function taskApprovalPages() {
   }
 }
 
+async function permissionSaveFailureKeepsPromptOpen() {
+  const tty = fakeTty();
+  const stdin = Object.assign(new PassThrough(), {
+    isTTY: true,
+    setRawMode() {},
+    ref() {},
+    unref() {},
+  });
+  const actions: string[] = [];
+  const app = render(
+    <PermissionPrompt
+      tool="bash"
+      summary="Get-ChildItem -Force"
+      onResolve={async (action) => {
+        actions.push(String(action));
+        if (action === "allow_project") throw new Error("Could not save project permission");
+      }}
+    />,
+    { stdout: asStdout(tty), stdin: stdin as unknown as NodeJS.ReadStream, patchConsole: false },
+  );
+  try {
+    await settle(50);
+    stdin.write("a");
+    await settle(60);
+    assert.ok(tty.writes.join("").includes("Could not save project permission"));
+    assert.deepEqual(actions, ["allow_project"]);
+    stdin.write("y");
+    await settle(60);
+    assert.deepEqual(actions, ["allow_project", "allow_once"]);
+  } finally {
+    app.unmount();
+    stdin.destroy();
+  }
+}
+
 try {
   await taskApprovalPages();
+  await permissionSaveFailureKeepsPromptOpen();
   await framesAreAtomic();
   await dimensionsAndResize();
   await unsizedPtyDoesNotClear();

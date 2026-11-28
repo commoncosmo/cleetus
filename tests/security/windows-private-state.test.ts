@@ -299,6 +299,14 @@ windows("ACL failures never fall back to chmod or truncate an existing file", ()
   }
 });
 
+windows("reports the Windows ACL helper's failure reason", () => {
+  const file = join(fixture(), "missing-parent", "permissions.yaml");
+  expect(() => windowsPrivateStates([{ path: file, action: "create" }])).toThrow(
+    /No unprotected write was attempted\. .+missing-parent/,
+  );
+  expect(existsSync(file)).toBe(false);
+});
+
 windows("refuses junctions and hardlinked files without changing the linked target", () => {
   const root = fixture();
   const target = join(root, "target");
