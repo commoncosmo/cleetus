@@ -107,7 +107,7 @@ try {
  }
  [Console]::Out.Write((ConvertTo-Json -Compress @{ inspected=$script:inspected; repaired=$script:repaired }))
 } catch {
-  [Console]::Error.WriteLine('Windows private-state ACL operation failed: ' + $_.Exception.Message)
+  [Console]::Error.WriteLine('Windows private-state ACL operation failed: ' + $_.Exception.GetBaseException().Message)
   exit 1
 }
 `;
@@ -170,8 +170,18 @@ export function windowsPrivateStates(operations: readonly WindowsPrivateOperatio
     );
     return counts;
   } catch (cause) {
+    const failure = cause as NodeJS.ErrnoException & { stderr?: Buffer; status?: number };
+    const detail = failure.stderr
+      ?.toString("utf8")
+      .match(/^Windows private-state ACL operation failed: (.+)/m)?.[1]
+      ?.trim();
+    const reason =
+      detail ||
+      (failure.code ? `PowerShell error (${failure.code})` : undefined) ||
+      (failure.status ? `PowerShell exited with code ${failure.status}` : undefined) ||
+      (cause instanceof SyntaxError ? "PowerShell returned an invalid ACL report." : undefined);
     throw new Error(
-      `Could not protect private Windows state at ${operations[0]!.path}; no unprotected write was attempted. Ensure this location supports Windows ACLs and the current account can secure it.`,
+      `Could not protect private Windows state at ${resolve(operations[0]!.path)}. No unprotected write was attempted.${reason ? ` ${reason}` : ""}`,
       { cause },
     );
   }

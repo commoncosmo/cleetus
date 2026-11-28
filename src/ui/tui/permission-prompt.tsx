@@ -1,5 +1,5 @@
 import { Box, Text, useInput, useStdout } from "ink";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import stringWidth from "string-width";
 import type { CommandContext } from "../../permission/command-pattern";
 import { PATH_READING_TOOLS, type PermissionRule } from "../../permission/types";
@@ -37,7 +37,7 @@ export interface PermissionPromptProps {
    *  grant machinery is deliberately suppressed (no directory-broaden, no persisted rule), so
    *  the "never" [!] flow is not offered there either. */
   escapes?: boolean;
-  onResolve: (action: PermissionAction) => void;
+  onResolve: (action: PermissionAction) => void | Promise<void>;
 }
 
 export function editedPermissionGrant(
@@ -126,10 +126,25 @@ export function PermissionPrompt({
   const [buf, setBuf] = useState<Buffer>(() => fromText(broadenPrefill ?? ""));
   const [ruleDecision, setRuleDecision] = useState<"allow" | "deny">("allow");
   const [error, setError] = useState<string>();
+  const [resolutionError, setResolutionError] = useState<string>();
+  const resolving = useRef(false);
+
+  const resolve = async (action: PermissionAction) => {
+    resolving.current = true;
+    setResolutionError(undefined);
+    try {
+      await onResolve(action);
+    } catch (cause) {
+      setResolutionError(cause instanceof Error ? cause.message : String(cause));
+      setStep("main");
+    } finally {
+      resolving.current = false;
+    }
+  };
 
   const resolveEdited = (scope: "session" | "project" | "global") => {
     const action = editedPermissionGrant(tool, buf.text, ruleDecision, scope, commandContext);
-    if (action) onResolve(action);
+    if (action) void resolve(action);
     else {
       setError(
         "Use a matching simple-command pattern with a fixed executable and dispatcher subcommand; shell expressions require approval each time.",
@@ -153,13 +168,14 @@ export function PermissionPrompt({
   const neverOffered = !escapes;
 
   useInput((char, key) => {
+    if (resolving.current) return;
     if (step === "main") {
       if (detailPage && (key.upArrow || key.pageUp)) {
         setDetailPageIndex((page) => Math.max(0, Math.min(page, detailPage.pages - 1) - 1));
       } else if (detailPage && (key.downArrow || key.pageDown)) {
         setDetailPageIndex((page) => Math.min(detailPage.pages - 1, page + 1));
-      } else if (char === "y") onResolve("allow_once");
-      else if (char === "n") onResolve("deny");
+      } else if (char === "y") void resolve("allow_once");
+      else if (char === "n") void resolve("deny");
       else if (char === "a" || char === "g") {
         if (readEscape) {
           // Out-of-project read: [a]/[g] must never persist a whole-tool allow. Quick-grant
@@ -167,15 +183,15 @@ export function PermissionPrompt({
           // prefill can be derived, fall back to a one-time allow (nothing persisted).
           const rule = readEscapeQuickGrant(tool, summary, targetPath);
           if (rule)
-            onResolve({
+            void resolve({
               kind: "grant",
               rule,
               scope: char === "a" ? "project" : "global",
               decision: "allow",
             });
-          else onResolve("allow_once");
+          else void resolve("allow_once");
         } else {
-          onResolve(char === "a" ? "allow_project" : "allow_global");
+          void resolve(char === "a" ? "allow_project" : "allow_global");
         }
       } else if (broadenPrefill && char === broadenKey) {
         setRuleDecision("allow");
@@ -206,7 +222,7 @@ export function PermissionPrompt({
     if (key.escape) setStep(broadenPrefill ? "edit" : "main");
     else if (char === "a" || char === "g" || (tool === "bash" && char === "s")) {
       if (ruleDecision === "deny" && !broadenPrefill) {
-        onResolve({
+        void resolve({
           kind: "grant",
           rule: { tool },
           scope: char === "a" ? "project" : "global",
@@ -225,6 +241,7 @@ export function PermissionPrompt({
         Tool: <Text bold>{tool}</Text>
       </Text>
       <Text>{summary}</Text>
+      {resolutionError && <Text color={t.error}>Permission action failed. {resolutionError}</Text>}
       {step === "main" && detailPage && (
         <>
           <Box flexDirection="column" height={detailHeight} overflow="hidden">
