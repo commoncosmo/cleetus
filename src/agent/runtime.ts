@@ -45,7 +45,12 @@ import type { ToolRegistry } from "../tools/registry";
 import { renderTodoLines } from "../tools/todo-write";
 import type { TodoItem, ToolResult } from "../tools/types";
 import { validateToolArgs } from "../tools/validate-args";
-import { acceptanceReminder, originalUserRequests } from "./acceptance";
+import {
+  acceptanceReminder,
+  approvedImplementationRequest,
+  newBranchRequest,
+  originalUserRequests,
+} from "./acceptance";
 import {
   artifactIdentityAnchor,
   expectsExactFetchedArtifact,
@@ -56,6 +61,7 @@ import {
   parseJsonDestination,
 } from "./artifact-fidelity";
 import { locationGroundingReminder, scanProject } from "./bootstrap-location";
+import { detectBuildCommand } from "./build-gate/detect";
 import {
   type Capability,
   type CapabilityMode,
@@ -2320,6 +2326,21 @@ export class AgentRuntime {
       typeof skill === "string" ? [] : [skill.name],
     );
     const planNow = this.opts.planMode?.() ?? false;
+    const directExecution = (!source || source === "user") && !planNow;
+    const approvedRequest = directExecution
+      ? approvedImplementationRequest(userInput, history)
+      : null;
+    const taskRequest = approvedRequest ? `${approvedRequest}\n\n${userInput}` : userInput;
+    const taskClass = classifyTask(taskRequest);
+    const branchRequest = directExecution
+      ? (newBranchRequest(userInput) ??
+        (approvedRequest ? newBranchRequest(approvedRequest) : null))
+      : null;
+    const branchInstruction = branchRequest
+      ? `Use git_branch to create and switch to ${branchRequest.name ? JSON.stringify(branchRequest.name) : "the requested new branch"} before modifying the project. If the operation is denied or unavailable, report the blocker. Bash and direct metadata edits cannot substitute for git_branch.`
+      : "";
+    let branchPending = branchRequest !== null;
+    let branchPermissionDenied = false;
     const sticky = stickyReminders(
       currentSkills,
       planNow,
@@ -2418,9 +2439,23 @@ export class AgentRuntime {
     if (approvedPlanTodos.length > 0) {
       this.todoContractBySession.set(sessionId, approvedTodoContract);
     }
+    const approvedRender = approvedRequest !== null && requiresRenderEvidence(approvedRequest);
+    const existingBuild =
+      approvedRender && (await detectBuildCommand(projectDir))?.kind === "script";
+    const missingApprovalChecks = async (results: VerificationResult[]) => {
+      if (!approvedRender) return [];
+      const required: SeededTodoContract["verification"] = ["render"];
+      if (existingBuild || (await detectBuildCommand(projectDir))?.kind === "script") {
+        required.unshift("build");
+      }
+      return missingVerificationEvidence(
+        required,
+        results.filter((result) => !result.baseline),
+      );
+    };
     // Assemble the final content in fragment order: userInput, version-pin reminder, sticky
     // injects, todo reminder, plan-mode reminder, location grounding.
-    const codeInvestigation = isCodeInvestigation(userInput);
+    const codeInvestigation = isCodeInvestigation(taskRequest);
     if (codeInvestigation && !this.opts.tools.get("investigation_notes")) {
       this.opts.tools.register(new InvestigationNotesTool());
     }
@@ -2457,7 +2492,7 @@ export class AgentRuntime {
     if (todoReminder) {
       turnContent = `${turnContent}\n\n${todoReminder}`;
     }
-    if (approvedTodoContract.verification.includes("render")) {
+    if (approvedRender || approvedTodoContract.verification.includes("render")) {
       turnContent = `${turnContent}\n\n<system-reminder>The approved spec or plan includes a user-interface presentation requirement. A build or server launch does not prove it rendered or behaved correctly. Use render_check to verify the UI actually renders: pass launchCommand (your existing dev command, e.g. \`bun run dev -- --port 5173\`), a localhost url for the changed feature's route, and expectedText unique to that feature so a wrong route cannot pass. For a primary interaction also pass expectedControl and expectedAfterText. If no supported system browser is available, render_check reports the check unverified — mark the render verification unverified rather than claiming it works.</system-reminder>`;
     } else if (reportsInteractiveRenderDefect(userInput)) {
       // A bug-report turn on already-running UI: reproduce the symptom with render_check BEFORE
@@ -2465,6 +2500,11 @@ export class AgentRuntime {
       // spun (render2). Suppressed above when a render contract reminder already covers this turn.
       turnContent = `${turnContent}\n\n<system-reminder>You're being asked to fix a defect in software that is already running. Before editing, reproduce the reported symptom with render_check so you know exactly what is wrong and can prove the fix: launch the app (launchCommand, e.g. \`bun run dev -- --port 5173\`), open the affected route (url), and for a misbehaving interaction pass expectedControl (the control the user acts on) plus expectedAfterText (what should appear after acting). A reproduction that fails the way the user describes localizes the bug; after your edit, re-run the same render_check to confirm it now passes. If no supported system browser is available, render_check reports the check unverified — proceed from the code and record the runtime check as unverified.</system-reminder>`;
     }
+    if (approvedRender) {
+      turnContent +=
+        "\n\n<system-reminder>Carry out the approved UI work and verify the result after editing. If the project has a build script, use run_tests with check: build. Use render_check on the changed presentation. Keep both checks even if the working checklist changes.</system-reminder>";
+    }
+    if (branchRequest) turnContent += `\n\n<system-reminder>${branchInstruction}</system-reminder>`;
     // Plan-mode guidance rides the user turn, not the system prompt (see PLAN_MODE_REMINDER).
     // Reuse the turn's captured planNow rather than re-reading opts.planMode() here, so this
     // stays consistent with sticky/wasPlanModeBySession even if the toggle flips mid-turn.
@@ -2474,7 +2514,7 @@ export class AgentRuntime {
     // Re-ground the model each coding turn on where the project already lives (recomputed from
     // disk), so a follow-up turn cannot mistake a subdir project for an empty dir and re-scaffold
     // over it (ctest item 1). Subdir-only; fresh/cwd projects emit nothing.
-    if (isCodingTask(userInput)) {
+    if (isCodingTask(taskRequest)) {
       const grounding = locationGroundingReminder(await scanProject(projectDir));
       if (grounding) turnContent = `${turnContent}\n\n${grounding}`;
       const manager = await projectPackageManager(projectDir);
@@ -2583,7 +2623,7 @@ export class AgentRuntime {
     let successfulEdits = 0;
     this.codingCheckpoints.delete(sessionId);
     const codingProgress =
-      isCodingTask(userInput) && !planNow && !codeInvestigation
+      isCodingTask(taskRequest) && !planNow && !codeInvestigation
         ? new CodingProgressGuard(projectDir, isScaffoldOnlyTask(userInput))
         : null;
     let failedWrites = 0;
@@ -3580,23 +3620,27 @@ export class AgentRuntime {
             ? testEvidenceWeaknesses(editedFileSnapshots.values())
             : [];
           const renderEvidenceRequired =
-            requiresRenderEvidence(userInput) ||
+            requiresRenderEvidence(taskRequest) ||
             approvedTodoContract.verification.includes("render");
           const auditUnsupportedClaims = directCodingImplementation
             ? unsupportedCompletionClaims(finalText, [...verificationResults.values()], {
                 requiresRenderEvidence: renderEvidenceRequired,
               })
             : [];
+          const approvalChecksMissing = directCodingImplementation
+            ? await missingApprovalChecks([...verificationResults.values()])
+            : [];
           const semanticAuditNeeded =
             directCodingImplementation &&
-            shouldRunCompletionAudit({
-              taskClass: classifyTask(userInput),
-              verificationResults: [...verificationResults.values()],
-              regressions: auditRegressions,
-              weakTests: auditWeakTests,
-              unsupportedClaims: auditUnsupportedClaims,
-              requiresRenderEvidence: renderEvidenceRequired,
-            });
+            (approvalChecksMissing.length > 0 ||
+              shouldRunCompletionAudit({
+                taskClass,
+                verificationResults: [...verificationResults.values()],
+                regressions: auditRegressions,
+                weakTests: auditWeakTests,
+                unsupportedClaims: auditUnsupportedClaims,
+                requiresRenderEvidence: renderEvidenceRequired,
+              }));
           if (
             !premature &&
             !abortSignal.aborted &&
@@ -3617,7 +3661,7 @@ export class AgentRuntime {
             history.push({ role: "assistant", content: finalText });
             history.push({
               role: "user",
-              content: `${acceptanceReminder(originalUserRequests(history))}\n\n${completionAuditReminder(
+              content: `${acceptanceReminder(approvedRequest ? taskRequest : originalUserRequests(history))}\n\n${completionAuditReminder(
                 {
                   regressions: auditRegressions,
                   weakTests: auditWeakTests,
@@ -3626,7 +3670,7 @@ export class AgentRuntime {
                   changedPaths: [...editedFileSnapshots.keys()],
                   inspectionPaths: [...turnInspectedPaths],
                 },
-              )}`,
+              )}${approvalChecksMissing.length ? `\n\nRequired verification still missing: ${approvalChecksMissing.join(", ")}. Use run_tests with check: build for a missing build check, and render_check for missing browser evidence.` : ""}`,
             });
             log.append({
               sessionId,
@@ -3683,6 +3727,17 @@ export class AgentRuntime {
           const pendingQualifications: string[] = auditLimit
             ? [`Completion audit incomplete: ${auditLimit}. Remaining requirements are unverified.`]
             : [];
+          if (branchPending || approvalChecksMissing.length > 0) {
+            stoppedReason ??= "premature_completion";
+            if (branchPending) {
+              pendingQualifications.push("The requested new branch was not established.");
+            }
+            if (approvalChecksMissing.length > 0) {
+              pendingQualifications.push(
+                `The approved implementation is incomplete. Required verification did not pass: ${approvalChecksMissing.join(", ")}.`,
+              );
+            }
+          }
           if (
             todoReconciliationNeeded &&
             !abortSignal.aborted &&
@@ -4113,6 +4168,22 @@ export class AgentRuntime {
             resolvedCallIds.add(call.id);
             continue;
           }
+          if (
+            branchPending &&
+            (call.name === "git_branch"
+              ? branchPermissionDenied ||
+                (branchRequest?.name &&
+                  (call.args as { name?: string }).name !== branchRequest.name)
+              : isMutating(tool))
+          ) {
+            const message = branchPermissionDenied
+              ? "Permission to create the required branch was denied. The project must remain unedited this turn."
+              : branchInstruction;
+            history.push({ role: "tool", toolCallId: call.id, content: `error: ${message}` });
+            recordRoutingToolOutcome(false);
+            resolvedCallIds.add(call.id);
+            continue;
+          }
           // Give the model one round to reconcile the inferred boundary. Keep the original
           // batch, read-only inspection, and edits to the active item's files available.
           if (
@@ -4147,11 +4218,7 @@ export class AgentRuntime {
             const allCompleted =
               proposedTodos.length > 0 &&
               proposedTodos.every((todo) => todo?.status === "completed");
-            if (
-              allCompleted &&
-              (approvedTodoContract.expectedFiles.length > 0 ||
-                approvedTodoContract.verification.length > 0)
-            ) {
+            if (allCompleted) {
               const missingFiles = await missingExpectedFiles(
                 approvedTodoContract.expectedFiles,
                 projectDir,
@@ -4159,8 +4226,12 @@ export class AgentRuntime {
               const missingChecks = missingVerificationEvidence(approvedTodoContract.verification, [
                 ...verificationResults.values(),
               ]);
-              if (missingFiles.length > 0 || missingChecks.length > 0) {
+              for (const check of await missingApprovalChecks([...verificationResults.values()])) {
+                if (!missingChecks.includes(check)) missingChecks.push(check);
+              }
+              if (missingFiles.length > 0 || missingChecks.length > 0 || branchPending) {
                 const evidence = [
+                  ...(branchPending ? ["the requested branch has not been created"] : []),
                   ...(missingFiles.length > 0
                     ? [`missing promised files: ${missingFiles.join(", ")}`]
                     : []),
@@ -4416,6 +4487,9 @@ export class AgentRuntime {
           // If it somehow returns "ask" (not fully resolved), coerce to "deny" defensively.
           if ((decision as string) === "ask") {
             decision = "deny";
+          }
+          if (branchPending && call.name === "git_branch" && decision === "deny") {
+            branchPermissionDenied = true;
           }
 
           log.append({
@@ -4803,6 +4877,7 @@ export class AgentRuntime {
                   },
                   permission: { decision },
                 });
+          if (call.name === "git_branch" && result.ok) branchPending = false;
           renderRecovery.observe(call.name, result);
           if (!completionAuditRequested) inspectionGuard?.observe(call, result);
           if (result.verificationBlocked)

@@ -28,6 +28,7 @@ import type { ChatOptions, Provider, StreamEvent } from "../../src/providers/typ
 import { NoneSandbox } from "../../src/sandbox/none";
 import { BashTool } from "../../src/tools/bash";
 import { ToolDispatcher } from "../../src/tools/dispatcher";
+import { GitBranchTool } from "../../src/tools/git/branch";
 import { ReadFileTool } from "../../src/tools/read-file";
 import { ToolRegistry } from "../../src/tools/registry";
 import { SaveFetchedJsonTool } from "../../src/tools/save-fetched-json";
@@ -44,6 +45,7 @@ import type {
 import { WriteFileTool } from "../../src/tools/write-file";
 import { trackerHeader, trackerTodosFrom } from "../../src/ui/tui/todo-meter";
 import { WebFetchCache } from "../../src/web/fetch-cache";
+import { scriptedSandbox } from "../git/helpers";
 
 class ScriptedProvider implements Provider {
   readonly requests: ChatOptions[] = [];
@@ -240,6 +242,170 @@ afterEach(async () => {
 });
 
 describe("AgentRuntime", () => {
+  it.each(["allow", "deny"] as const)(
+    "requires the requested branch before editing when branch permission is %s",
+    async (decision) => {
+      const { sandbox, calls } = scriptedSandbox([]);
+      tools.register(new GitBranchTool(sandbox));
+      tools.register(new WriteFileTool());
+      const write = (id: string): StreamEvent => ({
+        type: "tool-call",
+        call: { id, name: "write_file", args: { path: "index.html", content: "<h1>New</h1>" } },
+      });
+      const branch = (id: string, name: string): StreamEvent => ({
+        type: "tool-call",
+        call: { id, name: "git_branch", args: { name } },
+      });
+      const provider = new ScriptedProvider([
+        [
+          branch("wrong-branch", "other"),
+          write("before-branch"),
+          branch("branch", "redesign"),
+          ...(decision === "deny" ? [branch("retry-denied-branch", "redesign")] : []),
+          write("after-branch"),
+          { type: "finish", reason: "tool-calls" },
+        ],
+        [
+          {
+            type: "text-delta",
+            text: decision === "allow" ? "Changed the page." : "Branch blocked.",
+          },
+          { type: "finish", reason: "stop" },
+        ],
+      ]);
+      providers.register("lm", provider);
+      const permissions: string[] = [];
+      const runtime = new AgentRuntime({
+        providers,
+        tools,
+        dispatcher: new ToolDispatcher(tools),
+        log,
+        router: staticRouter({ provider: "lm", model: "m" }),
+        systemPrompt: () => "",
+        projectDir: dir,
+        resolvePermission: async ({ tool }) => {
+          permissions.push(tool);
+          return tool === "git_branch" ? decision : "allow";
+        },
+        maxToolLoops: 10,
+      });
+      const result = await runtime.runTurn(
+        "branch",
+        "Make the changes in a new branch named redesign.",
+      );
+      expect(provider.requests[0]!.tools?.some((tool) => tool.name === "git_branch")).toBe(true);
+      expect(permissions).toEqual(
+        decision === "allow" ? ["git_branch", "write_file"] : ["git_branch"],
+      );
+      expect(calls).toHaveLength(decision === "allow" ? 2 : 0);
+      expect(await Bun.file(join(dir, "index.html")).exists()).toBe(decision === "allow");
+      expect(result.stoppedReason).toBe(decision === "allow" ? undefined : "premature_completion");
+    },
+  );
+
+  it.each([false, true])(
+    "keeps build and render evidence after website approval, with checks run: %s",
+    async (verify) => {
+      const request = "Take a look at the website in this repo. I'd like a complete redesign.";
+      await writeFile(
+        join(dir, "package.json"),
+        JSON.stringify({ scripts: { build: "vite build" } }),
+      );
+      tools.register(new GitBranchTool(scriptedSandbox([]).sandbox));
+      tools.register(new WriteFileTool());
+      tools.register(new TodoWriteTool());
+      tools.register(new FakeBashTool());
+      tools.register({
+        name: "render_check",
+        description: "verify browser rendering",
+        parameters: { type: "object" },
+        serialize: () => "render updated homepage",
+        run: async () => ({ ok: true, output: "Rendered new heading in the browser." }),
+      });
+      const provider = new ScriptedProvider([
+        [
+          {
+            type: "tool-call",
+            call: { id: "new-branch", name: "git_branch", args: { name: "redesign" } },
+          },
+          {
+            type: "tool-call",
+            call: {
+              id: "edit",
+              name: "write_file",
+              args: { path: "index.html", content: "<h1>New homepage</h1>" },
+            },
+          },
+          {
+            type: "tool-call",
+            call: {
+              id: "clear-todos",
+              name: "todo_write",
+              args: { todos: [] },
+            },
+          },
+          { type: "finish", reason: "tool-calls" },
+        ],
+        [
+          { type: "text-delta", text: "Changed the website." },
+          { type: "finish", reason: "stop" },
+        ],
+        ...(verify
+          ? [
+              [
+                {
+                  type: "tool-call" as const,
+                  call: { id: "build", name: "bash", args: { command: "bun run build" } },
+                },
+                {
+                  type: "tool-call" as const,
+                  call: {
+                    id: "render",
+                    name: "render_check",
+                    args: { url: "http://localhost:5173", expectedText: "New homepage" },
+                  },
+                },
+                { type: "finish" as const, reason: "tool-calls" as const },
+              ],
+            ]
+          : []),
+        [
+          { type: "text-delta", text: "The website changes are in place." },
+          { type: "finish", reason: "stop" },
+        ],
+      ]);
+      providers.register("lm", provider);
+      const runtime = new AgentRuntime({
+        providers,
+        tools,
+        dispatcher: new ToolDispatcher(tools),
+        log,
+        router: staticRouter({ provider: "lm", model: "m" }),
+        systemPrompt: () => "",
+        projectDir: dir,
+        resolvePermission: async () => "allow",
+        maxToolLoops: 10,
+        completionAudit: true,
+      });
+      runtime.loadSession(
+        "redesign",
+        [
+          { role: "user", content: request, userRequest: request, turnOrigin: true },
+          { role: "assistant", content: "I can redesign the homepage. Shall I start?" },
+        ],
+        [{ content: "Build and render the site", status: "pending" }],
+      );
+      const result = await runtime.runTurn("redesign", "Go for it. Make the changes in a branch.");
+
+      const audit = provider.requests[2]!.messages.at(-1)!.content;
+      expect(audit).toContain(request);
+      expect(audit).toContain("Required verification still missing: build, render.");
+      expect(result.stoppedReason).toBe(verify ? undefined : "premature_completion");
+      if (!verify)
+        expect(result.assistantText).toContain("Required verification did not pass: build, render");
+    },
+  );
+
   it("only replays standalone verifiers and includes their working directory", () => {
     expect(verificationReplayContext("bash", { command: "bun run build" })).not.toBeNull();
     expect(

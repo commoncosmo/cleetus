@@ -14,6 +14,11 @@ describe("source investigations", () => {
     ).toBe(true);
     expect(isCodeInvestigation("Implement the suggested fixes")).toBe(false);
     expect(isCodeInvestigation("Review this code and fix the bugs")).toBe(false);
+    expect(
+      isCodeInvestigation(
+        "Take a look at the website in this repo. I'd like a complete redesign for the editor.",
+      ),
+    ).toBe(false);
     expect(isCodeInvestigation("Review context management. Do not edit files.")).toBe(true);
     expect(isCodeInvestigation("Look at the context management and recommend improvements")).toBe(
       true,

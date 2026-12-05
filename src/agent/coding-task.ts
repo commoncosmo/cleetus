@@ -25,6 +25,7 @@ const VERBS = new Set([
   "generate",
   "develop",
   "design",
+  "redesign",
   "setup",
   // modify / maintain
   "fix",
@@ -41,6 +42,13 @@ const VERBS = new Set([
   "migrate",
   "improve",
 ]);
+
+/** A redesign can be requested after an introductory request to inspect the current product. */
+export function requestsRedesign(text: string): boolean {
+  return /(?:^|[.!?]\s+)(?:i(?:'d|’d| would) like|i want|we need) (?:you to redesign\b|(?:a |the )?(?:(?:complete|full) )?redesign\b(?!\s+(?:plan|proposal|concept|brief|estimate)\b))/i.test(
+    text.trim(),
+  );
+}
 
 function stripLeadingPrefix(s: string): string {
   for (const p of PREFIXES) {
@@ -63,6 +71,7 @@ function stripLeadingPrefix(s: string): string {
 export function isCodingTask(input: string): boolean {
   const trimmed = input.trim().toLowerCase();
   if (!trimmed) return false;
+  if (requestsRedesign(trimmed)) return true;
   if (trimmed.includes("```")) return true;
   const s = stripLeadingPrefix(trimmed);
   if (!s) return false;

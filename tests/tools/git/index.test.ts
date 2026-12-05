@@ -15,7 +15,7 @@ describe("buildGitTools", () => {
     expect(warnings).toEqual([]);
   });
 
-  test("Git tool roster has all nine operations", async () => {
+  test("Git tool roster includes branch creation", async () => {
     const { tools, warnings } = await buildGitTools(
       { sandbox: scriptedSandbox([]).sandbox, projectDir: "/proj" },
       () => "/usr/bin/gh",
@@ -24,6 +24,7 @@ describe("buildGitTools", () => {
       "create_github_repo",
       "create_pr",
       "git_add",
+      "git_branch",
       "git_commit",
       "git_diff",
       "git_init",
@@ -41,7 +42,7 @@ describe("buildGitTools", () => {
     );
     expect(names(tools)).toContain("create_pr");
     expect(names(tools)).toContain("create_github_repo");
-    expect(tools.length).toBe(9);
+    expect(tools.length).toBe(10);
     expect(warnings).toEqual([]);
   });
 });
