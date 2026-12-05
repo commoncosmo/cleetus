@@ -1236,7 +1236,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ================================================================================
-cross-spawn@7.0.6
+cross-spawn@7.1.1
 License: MIT
 Source: git@github.com:moxystudio/node-cross-spawn.git
 --------------------------------------------------------------------------------
