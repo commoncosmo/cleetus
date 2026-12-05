@@ -1,6 +1,7 @@
 import type { Sandbox } from "../../sandbox/types";
 import type { Tool } from "../types";
 import { GitAddTool } from "./add";
+import { GitBranchTool } from "./branch";
 import { GitCommitTool } from "./commit";
 import { CreatePrTool } from "./create-pr";
 import { CreateGitHubRepoTool } from "./create-repo";
@@ -33,6 +34,7 @@ export async function buildGitTools(
     new GitStatusTool(deps.sandbox),
     new GitDiffTool(deps.sandbox),
     new GitLogTool(deps.sandbox),
+    new GitBranchTool(deps.sandbox),
     new GitAddTool(deps.sandbox),
     new GitCommitTool(deps.sandbox),
     new GitPushTool(deps.sandbox),

@@ -162,11 +162,28 @@ export function nestedGitInitGrounding(input: {
   // A leading `cd <dir> &&|;` changes where the init actually lands.
   const cd = command.match(/(?:^|[;&|]\s*)cd\s+(["']?)([^"'\s;&|]+)\1\s*(?:&&|;)/i);
   if (cd) base = resolve(base, cd[2]!);
-  // An explicit path argument to `git init` wins over the cwd (flags like --bare/-q are ignored).
-  const arg = (init[1] ?? "")
-    .trim()
-    .split(/\s+/)
-    .find((token) => token.length > 0 && !token.startsWith("-"));
+  const tokens = (init[1] ?? "").match(/"[^"]*"|'[^']*'|[^\s]+/g) ?? [];
+  const optionsWithValue = new Set([
+    "-b",
+    "--initial-branch",
+    "--template",
+    "--separate-git-dir",
+    "--object-format",
+    "--ref-format",
+  ]);
+  let arg: string | undefined;
+  while (tokens.length) {
+    const token = tokens.shift()!;
+    if (optionsWithValue.has(token) || /^\d*[<>]+$/.test(token)) {
+      tokens.shift();
+    } else if (token === "--") {
+      arg = tokens.shift();
+      break;
+    } else if (!token.startsWith("-") && !/^\d*[<>]/.test(token)) {
+      arg = token;
+      break;
+    }
+  }
   const target = arg ? resolve(base, arg.replace(/^["']|["']$/g, "")) : base;
   const rel = relative(root, target);
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return null;

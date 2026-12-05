@@ -57,6 +57,7 @@ export const BUILTIN_DEFAULTS: Record<string, Decision> = {
   git_log: "allow",
   run_workflow: "allow",
   git_init: "ask",
+  git_branch: "ask",
   git_add: "ask",
   git_commit: "ask",
   git_push: "ask",

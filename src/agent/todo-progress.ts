@@ -5,7 +5,7 @@ import type { VerificationResult } from "./types";
 
 export interface SeededTodoContract {
   expectedFiles: string[];
-  verification: Array<"test" | "quality" | "launch" | "render">;
+  verification: Array<"test" | "quality" | "build" | "launch" | "render">;
 }
 
 function cleanInline(value: string): string {
@@ -317,6 +317,14 @@ export function missingVerificationEvidence(
     }
     if (requirement === "quality") {
       return !results.some((result) => result.ok && result.evidence === "quality");
+    }
+    if (requirement === "build") {
+      return !results.some(
+        (result) =>
+          result.ok &&
+          !result.baseline &&
+          /^(?:run_tests:check:build$|bash:(?:bun|npm|pnpm|yarn) run build\b)/i.test(result.key),
+      );
     }
     if (requirement === "render") {
       return !results.some((result) => result.ok && result.evidence === "render");

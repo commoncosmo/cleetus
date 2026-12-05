@@ -26,6 +26,7 @@ export const SMALL_TOOL_ROSTER: ReadonlySet<string> = new Set([
   "render_check",
   "smoke_run",
   "scaffold",
+  "git_branch",
 ]);
 
 /** Task-scoped additions to the small surface. Retrieval models need a direct evidence path;

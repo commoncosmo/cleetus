@@ -67,6 +67,12 @@ describe("nestedGitInitGrounding", () => {
     expect(ground("git init /work/app")).toBeNull();
   });
 
+  it("handles branch options and redirects without masking a real nested target", () => {
+    expect(ground("git init -b redesign-reading-room")).toBeNull();
+    expect(ground("git init 2>&1; git status")).toBeNull();
+    expect(ground("git init --initial-branch main nested 2>&1")).toContain("`nested`");
+  });
+
   it("ignores commands that are not a git init", () => {
     expect(ground("git add -A && git commit -m x")).toBeNull();
     expect(ground("bun create vite app")).toBeNull();

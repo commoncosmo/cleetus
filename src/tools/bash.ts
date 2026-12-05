@@ -215,7 +215,12 @@ export class BashTool implements Tool {
     if (result.exitCode !== 0) {
       const base = `exit ${result.exitCode}\n${combined}`;
       const writeDenied = writeRoot != null && looksLikeWriteDenial(combined);
-      let errorMessage = writeDenied ? `${base}\n${boundaryAdvisory(writeRoot)}` : base;
+      const gitMetadataDenied = writeDenied && /(?:^|[\\/\s'"])\.git[\\/]/m.test(combined);
+      let errorMessage = gitMetadataDenied
+        ? `${base}\nGit metadata is read-only in the shell tool. Use git_branch to create and switch to a branch, or the dedicated Git tool for the requested operation.`
+        : writeDenied
+          ? `${base}\n${boundaryAdvisory(writeRoot)}`
+          : base;
       if (looksLikeExecutionDenial(combined))
         errorMessage +=
           "\nProcess launch was denied by the sandbox or application-control policy. Do not repeat the same launch unchanged.";

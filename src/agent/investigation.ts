@@ -1,7 +1,9 @@
 import type { ToolResult } from "../tools/types";
+import { requestsRedesign } from "./coding-task";
 
 /** Deliberately narrow: only source analysis requests, never approval/implementation turns. */
 export function isCodeInvestigation(input: string): boolean {
+  if (requestsRedesign(input)) return false;
   const requestedActions = input.replace(
     /\b(?:do not|don't|never|without)\s+(?:implement|fix|change|edit|build|write|refactor|patch)\b/gi,
     "",
