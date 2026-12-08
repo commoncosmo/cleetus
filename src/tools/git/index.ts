@@ -8,6 +8,7 @@ import { CreateGitHubRepoTool } from "./create-repo";
 import { GitDiffTool } from "./diff";
 import { GitInitTool } from "./init";
 import { GitLogTool } from "./log";
+import { GitOperationTool } from "./operation";
 import { GitPushTool } from "./push";
 import { GitStatusTool } from "./status";
 
@@ -30,6 +31,7 @@ export async function buildGitTools(
   which: Which = (b) => Bun.which(b),
 ): Promise<BuiltGitTools> {
   const tools: Tool[] = [
+    new GitOperationTool(deps.sandbox),
     new GitInitTool(deps.sandbox),
     new GitStatusTool(deps.sandbox),
     new GitDiffTool(deps.sandbox),

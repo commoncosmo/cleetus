@@ -1,6 +1,7 @@
 import { isPathWithin } from "../lib/paths";
 import type { ToolAuthorization } from "../tools/types";
 import { type CommandContext, commandRuleMatches } from "./command-pattern";
+import { type GitPermissionRequest, gitRuleMatches } from "./git";
 import {
   BUILTIN_DEFAULTS,
   type Decision,
@@ -84,6 +85,7 @@ export function evaluateRules(
   targetPath?: string,
   authorization?: ToolAuthorization,
   commandContext?: CommandContext,
+  gitRequest?: GitPermissionRequest,
 ): Decision | null {
   for (const layer of [rules.project, rules.global]) {
     // Within a layer: any matching deny wins over any other match ("never" must stick
@@ -93,7 +95,9 @@ export function evaluateRules(
     let first: Decision | null = null;
     for (const rule of layer) {
       let matches = false;
-      if (rule.commandPattern !== undefined) {
+      if (rule.gitScope !== undefined) {
+        matches = gitRequest?.tool === tool && gitRuleMatches(rule, gitRequest);
+      } else if (rule.commandPattern !== undefined) {
         matches =
           tool === "bash" && rule.tool === "bash" && commandRuleMatches(rule, commandContext);
       } else if (rule.pathPrefix !== undefined) {
@@ -121,9 +125,10 @@ export function evaluatePermission(
   targetPath?: string,
   authorization?: ToolAuthorization,
   commandContext?: CommandContext,
+  gitRequest?: GitPermissionRequest,
 ): Decision {
   return (
-    evaluateRules(rules, tool, args, targetPath, authorization, commandContext) ??
+    evaluateRules(rules, tool, args, targetPath, authorization, commandContext, gitRequest) ??
     BUILTIN_DEFAULTS[tool] ??
     "ask"
   );

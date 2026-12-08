@@ -1,6 +1,11 @@
+import type { GitPermissionScope } from "./git";
+
 export type Decision = "allow" | "deny" | "ask";
 
 export interface PermissionRule {
+  /** Structured Git grant. Shell commands and GitHub API tools use their existing rules. */
+  gitScope?: GitPermissionScope;
+  gitCommandHash?: string;
   /** Tool name (optional; omitted for a pure pathPrefix directory rule). Trailing "*" = prefix. */
   tool?: string;
   /** Matched against the serialised args string (the caller's argsSummary); trailing "*" =
@@ -56,6 +61,7 @@ export const BUILTIN_DEFAULTS: Record<string, Decision> = {
   git_diff: "allow",
   git_log: "allow",
   run_workflow: "allow",
+  git: "ask",
   git_init: "ask",
   git_branch: "ask",
   git_add: "ask",

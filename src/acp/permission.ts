@@ -9,6 +9,12 @@ import {
   suggestedCommandPattern,
 } from "../permission/command-pattern";
 import { evaluateRules, pathUnder } from "../permission/evaluator";
+import {
+  GIT_PERMISSION_LABELS,
+  type GitPermissionScope,
+  gitGrantRule,
+  gitPermissionRequest,
+} from "../permission/git";
 import { addRule } from "../permission/grant";
 import {
   dirEscapesProject,
@@ -116,11 +122,13 @@ export function makeAcpResolvePermission(
   opts: AcpPermissionOpts = {},
 ): ResolvePermission {
   return async ({ toolCallId, tool, args, argsSummary, authorization }) => {
+    const gitRequest = gitPermissionRequest(tool, args);
+    if (tool === "git" && !gitRequest) return "deny";
     const commandContext =
       tool === "bash" && opts.shellIdentity
         ? await resolveCommandContext(args, projectDir, await opts.shellIdentity())
         : undefined;
-    const commandRules = opts.commandRules ?? [];
+    const commandRules = opts.commandRules ?? grants.commandRules ?? [];
     const checkSignal = () => {
       if (opts.signal?.aborted)
         throw opts.signal.reason ?? new Error("Permission request cancelled");
@@ -144,7 +152,15 @@ export function makeAcpResolvePermission(
     // 3. A persisted DENY rule wins over any session grant — deny must always beat allow.
     //    Legacy allow outcomes do not bypass the ACP client consent surface.
     const ruled = opts.rules
-      ? evaluateRules(opts.rules, tool, argsSummary, ruleTarget, authorization, commandContext)
+      ? evaluateRules(
+          opts.rules,
+          tool,
+          argsSummary,
+          ruleTarget,
+          authorization,
+          commandContext,
+          gitRequest,
+        )
       : null;
     const sessionCommandDecision = evaluateRules(
       { project: commandRules, global: [] },
@@ -153,6 +169,7 @@ export function makeAcpResolvePermission(
       undefined,
       undefined,
       commandContext,
+      gitRequest,
     );
     if (ruled === "deny" || sessionCommandDecision === "deny") {
       return "deny";
@@ -162,12 +179,24 @@ export function makeAcpResolvePermission(
     // allows retain the existing ACP client approval contract.
     const savedCommandRules = opts.rules
       ? {
-          project: opts.rules.project.filter((r) => r.commandPattern !== undefined),
-          global: opts.rules.global.filter((r) => r.commandPattern !== undefined),
+          project: opts.rules.project.filter(
+            (r) => r.commandPattern !== undefined || r.gitScope !== undefined,
+          ),
+          global: opts.rules.global.filter(
+            (r) => r.commandPattern !== undefined || r.gitScope !== undefined,
+          ),
         }
       : undefined;
     const savedCommandDecision = savedCommandRules
-      ? evaluateRules(savedCommandRules, tool, argsSummary, undefined, undefined, commandContext)
+      ? evaluateRules(
+          savedCommandRules,
+          tool,
+          argsSummary,
+          undefined,
+          undefined,
+          commandContext,
+          gitRequest,
+        )
       : null;
     const needsCommandConsent = tool === "bash" && opts.degraded != null && !opts.degraded.acked;
     if (
@@ -208,8 +237,39 @@ export function makeAcpResolvePermission(
     // Offer the directory grant only for an in-tree writer; out-of-tree writers get allow-once
     // only (no "always" of any kind); non-writers keep the original four options.
     let options: { optionId: string; name: string; kind: string }[];
+    const gitOptions = new Map<
+      string,
+      { grant: GitPermissionScope; scope: "session" | "project" }
+    >();
     let grantDir: string | null = null;
-    if (isWriter && target != null && !(await dirEscapesProject(dirname(target), projectDir))) {
+    if (gitRequest) {
+      options = [ALLOW_ONCE];
+      for (const grant of ["exact", gitRequest.group, "all"] as const) {
+        const label = GIT_PERMISSION_LABELS[grant];
+        const detail = grant === "all" ? " · includes destructive operations" : "";
+        const sessionId = `allow_git_${grant}_session`;
+        gitOptions.set(sessionId, { grant, scope: "session" });
+        options.push({
+          optionId: sessionId,
+          name: `Allow ${label} this session${detail}`,
+          kind: "allow_always",
+        });
+        if (opts.persistPath && opts.rules) {
+          const projectId = `allow_git_${grant}_project`;
+          gitOptions.set(projectId, { grant, scope: "project" });
+          options.push({
+            optionId: projectId,
+            name: `Save project approval for ${label}${detail}`,
+            kind: "allow_always",
+          });
+        }
+      }
+      options.push(REJECT_ONCE, { ...REJECT_ALWAYS, name: "Always reject this exact Git command" });
+    } else if (
+      isWriter &&
+      target != null &&
+      !(await dirEscapesProject(dirname(target), projectDir))
+    ) {
       grantDir = dirname(target);
       options = [
         ALLOW_ONCE,
@@ -310,6 +370,17 @@ export function makeAcpResolvePermission(
     if (outcome.outcome === "cancelled") return "deny";
     const chosen = outcome.optionId;
     if (!options.some((option) => option.optionId === chosen)) return "deny";
+    const gitOption = gitOptions.get(chosen);
+    if (gitOption && gitRequest) {
+      await updateCommandApproval(
+        { ...opts, sessionRules: commandRules, projectDir },
+        gitGrantRule(gitRequest, gitOption.grant),
+        gitOption.scope,
+      );
+      if (gitOption.scope === "session" && !opts.commandRules) grants.commandRules = commandRules;
+      checkSignal();
+      return "allow";
+    }
     if (
       chosen === "allow_command_session" ||
       chosen === "allow_command_project" ||
@@ -405,15 +476,21 @@ export function makeAcpResolvePermission(
       case "allow_once":
         return "allow";
       case "reject_always": {
-        grants.denials.push({ tool, argsPattern: argsSummary });
+        const rule = gitRequest
+          ? gitGrantRule(gitRequest, "exact")
+          : { tool, argsPattern: argsSummary };
+        if (gitRequest) {
+          addRule({ project: commandRules, global: [] }, "project", rule, "deny");
+          if (!opts.commandRules) grants.commandRules = commandRules;
+        } else grants.denials.push({ tool, argsPattern: argsSummary });
         // Mirror the persisted rule in the live rules object so evaluation, session state, and
         // disk agree within this process (deny-only — ACP never auto-allows from rules).
-        if (opts.rules) addRule(opts.rules, "project", { tool, argsPattern: argsSummary }, "deny");
+        if (opts.rules) addRule(opts.rules, "project", rule, "deny");
         if (opts.persistPath) {
           try {
             await persistRule(
               opts.persistPath,
-              { tool, argsPattern: argsSummary, decision: "deny" },
+              { ...rule, decision: "deny" },
               opts.globalConfigPath
                 ? {
                     projectDir,

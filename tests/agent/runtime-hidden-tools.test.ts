@@ -138,7 +138,7 @@ describe("AgentRuntime hidden-tool loop abort (WS5 N3)", () => {
       capability: () => "small",
       loopGuard: () => ({ ...DEFAULT_LOOP_GUARD, hiddenRepeatThreshold: 2 }),
     });
-    const result = await runtime.runTurn("s1", "check git status");
+    const result = await runtime.runTurn("s1", "summarize the project");
 
     // Provider never made it to loop 20 (maxToolLoops) — the guard aborted the turn early.
     expect(provider.calls).toBe(4); // 2x hiddenRepeatThreshold(2)
@@ -170,7 +170,7 @@ describe("AgentRuntime hidden-tool loop abort (WS5 N3)", () => {
       loopGuard: () => ({ ...DEFAULT_LOOP_GUARD, windowSize: 4, hiddenRepeatThreshold: 3 }),
       maxToolLoops: 20,
     });
-    const result = await runtime.runTurn("s1", "check git status");
+    const result = await runtime.runTurn("s1", "summarize the project");
 
     // The window saturates (all 4 slots hidden) well before maxToolLoops(20) — the guard
     // still fast-aborts instead of grinding through every remaining loop.
@@ -230,7 +230,7 @@ describe("AgentRuntime hidden-tool loop abort (WS5 N3)", () => {
       loopGuard: () => ({ ...DEFAULT_LOOP_GUARD, windowSize: 4, hiddenRepeatThreshold: 1 }),
     });
 
-    const result = await runtime.runTurn("s1", "check git status and run a command");
+    const result = await runtime.runTurn("s1", "inspect the project and run a command");
 
     // (a) the turn ends with stoppedReason: "hidden_tools".
     expect(result.stoppedReason).toBe("hidden_tools");

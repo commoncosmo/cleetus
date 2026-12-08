@@ -51,6 +51,8 @@ export async function persistRule(
   }
   const yamlRule: Record<string, unknown> = { decision: rule.decision };
   if (rule.tool !== undefined) yamlRule.tool = rule.tool;
+  if (rule.gitScope !== undefined) yamlRule.git_scope = rule.gitScope;
+  if (rule.gitCommandHash !== undefined) yamlRule.git_command_hash = rule.gitCommandHash;
   if (rule.argsPattern !== undefined) yamlRule.args_pattern = rule.argsPattern;
   if (rule.commandPattern !== undefined) yamlRule.command_pattern = rule.commandPattern;
   if (rule.commandCwd !== undefined) yamlRule.command_cwd = rule.commandCwd;
@@ -67,6 +69,8 @@ export async function persistRule(
     typeof r === "object" &&
     (r as Record<string, unknown>).tool === yamlRule.tool &&
     (r as Record<string, unknown>).decision === yamlRule.decision &&
+    (r as Record<string, unknown>).git_scope === yamlRule.git_scope &&
+    (r as Record<string, unknown>).git_command_hash === yamlRule.git_command_hash &&
     (r as Record<string, unknown>).args_pattern === yamlRule.args_pattern &&
     (r as Record<string, unknown>).command_pattern === yamlRule.command_pattern &&
     (r as Record<string, unknown>).command_cwd === yamlRule.command_cwd &&

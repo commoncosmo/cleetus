@@ -160,6 +160,21 @@ describe("capability surface (runtime)", () => {
     expect(req.tools!.map((t) => t.name).sort()).toEqual(["edit_file", "mcp__srv__thing"]);
   });
 
+  it("exposes dedicated Git tools to small models for an explicit Git task", async () => {
+    const p = new RecordingProvider();
+    const rt = makeRuntime(p, ["bash", "git_branch", "git_add", "git_commit", "git_push"], {
+      capability: () => "small",
+    });
+    await rt.runTurn("s1", "Create a branch and commit the changes.");
+    expect(p.requests[0]!.tools!.map((tool) => tool.name).sort()).toEqual([
+      "bash",
+      "git_add",
+      "git_branch",
+      "git_commit",
+      "git_push",
+    ]);
+  });
+
   it("unknown window serves small provisionally, then latches standard once the window is known, and holds once latched", async () => {
     const p = new RecordingProvider();
     const state: { window: number | undefined } = { window: undefined };

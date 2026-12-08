@@ -24,7 +24,9 @@ export async function updateCommandApproval(
     candidate.commandPattern === entry.commandPattern &&
     candidate.commandCwd === entry.commandCwd &&
     candidate.commandShell === entry.commandShell &&
-    candidate.tool === "bash" &&
+    candidate.tool === entry.tool &&
+    candidate.gitScope === entry.gitScope &&
+    candidate.gitCommandHash === entry.gitCommandHash &&
     candidate.decision === "allow";
   const layer = scope === "session" ? store.sessionRules : store.rules?.[scope];
   if (!layer) throw new Error("Command approval storage unavailable");

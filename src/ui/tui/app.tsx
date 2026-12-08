@@ -68,6 +68,7 @@ import { actorOf } from "../../events/types";
 import type { Event } from "../../events/types";
 import { sumUsage } from "../../events/usage";
 import type { CommandContext } from "../../permission/command-pattern";
+import type { GitPermissionRequest } from "../../permission/git";
 import { addAllowRule, addRule } from "../../permission/grant";
 import { type PermissionMode, completeModeLine } from "../../permission/modes";
 import { persistRule } from "../../permission/persist";
@@ -276,6 +277,7 @@ type OrchestrationStartOutcome = "ready" | "failed" | "cancelled" | "location-pe
 export type ResolveFn = (
   request: {
     commandContext?: CommandContext;
+    gitRequest?: GitPermissionRequest;
     tool: string;
     argsSummary: string;
     details?: string;
@@ -288,6 +290,7 @@ export type ResolveFn = (
 
 interface PendingPrompt {
   commandContext?: CommandContext;
+  gitRequest?: GitPermissionRequest;
   tool: string;
   argsSummary: string;
   details?: string;
@@ -2193,8 +2196,10 @@ export function App(props: AppProps) {
       {busy && !promptShowing && <BusyIndicator events={events} />}
       {prompt && (
         <PermissionPrompt
+          key={prompt.gitRequest?.commandHash}
           tool={prompt.tool}
           commandContext={prompt.commandContext}
+          gitRequest={prompt.gitRequest}
           summary={prompt.argsSummary}
           details={prompt.details}
           targetPath={prompt.targetPath}

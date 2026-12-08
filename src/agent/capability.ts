@@ -26,6 +26,7 @@ export const SMALL_TOOL_ROSTER: ReadonlySet<string> = new Set([
   "render_check",
   "smoke_run",
   "scaffold",
+  "git",
   "git_branch",
 ]);
 
