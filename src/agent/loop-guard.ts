@@ -1,4 +1,4 @@
-import { isAbsolute, normalize, relative, resolve } from "node:path";
+import { dirname, isAbsolute, normalize, relative, resolve } from "node:path";
 import type { LoopGuardConfig } from "../config/loop-guard";
 import type { ToolCall } from "../providers/types";
 import { shellStatements } from "../tools/shell-statements";
@@ -62,9 +62,59 @@ export function signatureOf(name: string, args: unknown, projectRoot?: string): 
   return null;
 }
 
-/** Catch a narrow diagnostic loop: successive successful shell probes whose commands differ
- * only by a numbered label and whose visible results are otherwise identical. This deliberately
- * does not count ordinary inspection commands or outputs whose value changes. Scoped to one turn. */
+/** Identify a scratch Bun test written, run on its own, and removed in one shell call. */
+function scratchBunProbe(
+  command: string,
+  cwd: string,
+  output: string,
+): { family: string; result: string } | null {
+  const script = command.trim().replaceAll("\r\n", "\n");
+  const header = script.match(
+    /^cat[ \t]*>[ \t]*(["']?)([\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?)\1[ \t]*<<[ \t]*(["']?)([a-zA-Z_]\w*)\3[ \t]*\n/,
+  );
+  if (!header) return null;
+  const file = normalize(header[2]!);
+  const delimiter = `\n${header[4]}\n`;
+  const end = script.indexOf(delimiter, header[0].length - 1);
+  if (end < 0) return null;
+  const body = script.slice(header[0].length, end);
+  const [pipeline, ...rest] = shellStatements(
+    script.slice(end + delimiter.length).replace(/\b2\s*>\s*&1\b/g, ""),
+  );
+  const [test, ...filters] = (pipeline ?? "").split("|").map((part) => part.trim());
+  const target = test?.match(/^bun[ \t]+test[ \t]+(["']?)([\w./-]+)\1$/)?.[2];
+  if (
+    !target ||
+    normalize(target) !== file ||
+    filters.some((part) => !/^(?:head|tail|grep|rg)(?:[ \t]+[^`$<>&;]*)?$/.test(part))
+  )
+    return null;
+
+  // The only allowed follow-up is cleanup, with optional exit-status preservation.
+  const cleanup = rest.length === 1 ? rest[0]?.trim() : rest[1]?.trim();
+  const removed = cleanup?.match(/^rm[ \t]+(?:-f[ \t]+)?(?:--[ \t]+)?(["']?)([\w./-]+)\1$/)?.[2];
+  if (!removed || normalize(removed) !== file) return null;
+  if (rest.length !== 1) {
+    const status = rest[0]?.trim().match(/^([a-zA-Z_]\w*)=\$\?$/)?.[1];
+    if (rest.length !== 3 || !status || rest[2]?.trim() !== `exit $${status}`) return null;
+  }
+
+  const result = output
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => {
+      if (line.trim() === `${header[2]}:` || line.trim() === `${target}:`) return "<probe>:";
+      return line.replace(
+        /^(\((?:pass|fail|skip)\).*|Ran \d+ tests? across \d+ files?\.)\s+\[\d+(?:\.\d+)?(?:ms|s)\]\s*$/,
+        "$1",
+      );
+    })
+    .join("\n");
+  return result ? { family: JSON.stringify(["bun test", cwd, dirname(file), body]), result } : null;
+}
+
+/** Catch successive successful diagnostics that repeat the same evidence after a numbered label
+ * or scratch test rename. A different test body, result, or intervening edit starts a new streak. */
 export class RepeatedProbeGuard {
   private previous: { command: string; family: string; result: string; count: number } | null =
     null;
@@ -74,19 +124,22 @@ export class RepeatedProbeGuard {
   observe(
     call: { name: string; args: unknown },
     outcome: { ok: boolean; output?: string },
-  ): { kind: "warn" | "stop"; count: number } | null {
+  ): { kind: "repeat" | "warn" | "stop"; count: number } | null {
     if (EDIT_TOOLS.has(call.name) && outcome.ok) {
       this.previous = null;
       return null;
     }
-    const command = (call.args as { command?: unknown } | null)?.command;
-    if (call.name !== "bash" || !outcome.ok || typeof command !== "string") {
+    const args = call.args as { command?: unknown; cwd?: string } | null;
+    const command = args?.command;
+    if (call.name !== "bash" || !outcome.ok || typeof command !== "string" || !outcome.output) {
       this.previous = null;
       return null;
     }
-    const family = command.replace(/\b([A-Za-z_][\w-]*?)\d+(?=:)/g, "$1#");
-    const output = outcome.output?.replace(/^\s*[A-Za-z_][\w-]*?\d+:\s*/, "").trim();
-    if (family === command || !output || output === outcome.output?.trim()) {
+    const scratch = scratchBunProbe(command, args?.cwd ?? "", outcome.output);
+    const family = scratch?.family ?? command.replace(/\b([A-Za-z_][\w-]*?)\d+(?=:)/g, "$1#");
+    const output =
+      scratch?.result ?? outcome.output.replace(/^\s*[A-Za-z_][\w-]*?\d+:\s*/, "").trim();
+    if (!scratch && (family === command || !output || output === outcome.output.trim())) {
       this.previous = null;
       return null;
     }
@@ -95,13 +148,13 @@ export class RepeatedProbeGuard {
       previous &&
       previous.family === family &&
       previous.result === output &&
-      previous.command !== command
+      (scratch || previous.command !== command)
         ? previous.count + 1
         : 1;
     this.previous = { command, family, result: output, count };
     if (count === this.warningAt) return { kind: "warn", count };
     if (count === this.warningAt * 2) return { kind: "stop", count };
-    return null;
+    return count > 1 ? { kind: "repeat", count } : null;
   }
 }
 
