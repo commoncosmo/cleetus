@@ -851,6 +851,23 @@ Rules live in `<project>/.cleetus/permissions.yaml` (project) and `~/.config/cle
 The project layer takes precedence when it has a matching rule. Within a layer, any matching deny
 wins; otherwise the first matching rule applies.
 
+Git prompts offer **Allow once**, **This exact Git command**, the command's operation
+group, and **All Git operations (git *)**. In the terminal, choose a reusable approval with
+**1**, **2**, or **3**, then select this launch, this project, or global scope. Use **!**
+to save an exact denial. ACP offers session and project approvals when the client displays
+the corresponding choices.
+
+| Git group | Covered operations |
+| --- | --- |
+| Normal | Init, status, diff, log, add, commit, create or check out a local branch, and merge |
+| Remote | HTTPS/SSH clone into a project subdirectory, fetch, fast-forward pull, and push |
+| Destructive | Delete a merged local branch and force push |
+
+Force pushes use the destructive group. **All Git operations** covers all three groups
+for the dedicated Git tools; shell commands and GitHub tools keep their own approvals.
+Saved Git groups appear as `git_scope: normal`, `remote`, `destructive`, or `all` in
+the permissions file. Remove the corresponding rule to revoke a saved approval.
+
 ```yaml
 rules:
   - tool: bash

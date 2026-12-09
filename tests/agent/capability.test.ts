@@ -55,6 +55,7 @@ describe("filterToolsForCapability", () => {
     "remember",
     "todo_list_show",
     "git_status",
+    "git",
     "git_branch",
     "create_pr",
     "web_fetch",
@@ -88,6 +89,7 @@ describe("filterToolsForCapability", () => {
     expect([...SMALL_TOOL_ROSTER].sort()).toEqual([
       "bash",
       "edit_file",
+      "git",
       "git_branch",
       "glob",
       "grep",

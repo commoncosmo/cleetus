@@ -410,6 +410,8 @@ export function createAcpCommandHandler(
               ].filter(Boolean);
               if (rule.commandPattern !== undefined)
                 return `  ${rule.commandPattern} [cwd=${rule.commandCwd}; shell=${rule.commandShell}] -> ${rule.decision}`;
+              if (rule.gitScope !== undefined)
+                return `  Git ${rule.gitScope}${rule.gitCommandHash ? ` [${rule.gitCommandHash.slice(0, 12)}]` : ""} -> ${rule.decision}`;
               return `  ${rule.tool} ${rule.argsPattern ?? "*"}${constraints.length ? ` [${constraints.join(", ")}]` : ""} -> ${rule.decision}`;
             })
             .join("\n")}`;

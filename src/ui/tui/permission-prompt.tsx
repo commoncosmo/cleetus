@@ -2,6 +2,13 @@ import { Box, Text, useInput, useStdout } from "ink";
 import { useEffect, useRef, useState } from "react";
 import stringWidth from "string-width";
 import type { CommandContext } from "../../permission/command-pattern";
+import {
+  GIT_PERMISSION_DETAILS,
+  GIT_PERMISSION_LABELS,
+  type GitPermissionRequest,
+  type GitPermissionScope,
+  gitGrantRule,
+} from "../../permission/git";
 import { PATH_READING_TOOLS, type PermissionRule } from "../../permission/types";
 import { useTheme } from "../theme";
 import { type Buffer, backspace, fromText, insert, left, right } from "./editor";
@@ -22,6 +29,7 @@ export type PermissionAction =
 
 export interface PermissionPromptProps {
   commandContext?: CommandContext;
+  gitRequest?: GitPermissionRequest;
   tool: string;
   summary: string;
   /** Complete instruction shown in a paged viewport; never used for permission-rule matching. */
@@ -95,6 +103,7 @@ export function permissionDetailPage(text: string, width: number, height: number
 export function PermissionPrompt({
   tool,
   commandContext,
+  gitRequest,
   summary,
   details,
   targetPath,
@@ -122,7 +131,8 @@ export function PermissionPrompt({
     tool === "bash"
       ? (commandContext?.command ?? null)
       : defaultGrantInput(tool, summary, targetPath);
-  const [step, setStep] = useState<"main" | "edit" | "scope">("main");
+  const [step, setStep] = useState<"main" | "edit" | "scope" | "git-scope">("main");
+  const [gitScope, setGitScope] = useState<GitPermissionScope>("exact");
   const [buf, setBuf] = useState<Buffer>(() => fromText(broadenPrefill ?? ""));
   const [ruleDecision, setRuleDecision] = useState<"allow" | "deny">("allow");
   const [error, setError] = useState<string>();
@@ -176,7 +186,13 @@ export function PermissionPrompt({
         setDetailPageIndex((page) => Math.min(detailPage.pages - 1, page + 1));
       } else if (char === "y") void resolve("allow_once");
       else if (char === "n") void resolve("deny");
-      else if (char === "a" || char === "g") {
+      else if (gitRequest) {
+        if (char === "1" || char === "2" || char === "3" || char === "!") {
+          setRuleDecision(char === "!" ? "deny" : "allow");
+          setGitScope(char === "2" ? gitRequest.group : char === "3" ? "all" : "exact");
+          setStep("git-scope");
+        }
+      } else if (char === "a" || char === "g") {
         if (readEscape) {
           // Out-of-project read: [a]/[g] must never persist a whole-tool allow. Quick-grant
           // is scoped to the same directory the [d]ir broaden flow would produce; if no
@@ -199,6 +215,18 @@ export function PermissionPrompt({
       } else if (neverOffered && char === "!") {
         setRuleDecision("deny");
         setStep(broadenPrefill ? "edit" : "scope");
+      }
+      return;
+    }
+    if (step === "git-scope" && gitRequest) {
+      if (key.escape) setStep("main");
+      else if (char === "s" || char === "a" || char === "g") {
+        void resolve({
+          kind: "grant",
+          rule: gitGrantRule(gitRequest, gitScope),
+          scope: char === "s" ? "session" : char === "a" ? "project" : "global",
+          decision: ruleDecision,
+        });
       }
       return;
     }
@@ -252,7 +280,25 @@ export function PermissionPrompt({
           </Text>
         </>
       )}
-      {step === "main" && (
+      {step === "main" && gitRequest && (
+        <Box marginTop={1} flexDirection="column">
+          <Text>[y] Allow once · [n] Deny · [!] Save exact deny</Text>
+          <Text>[1] {GIT_PERMISSION_LABELS.exact}</Text>
+          <Text>[2] {GIT_PERMISSION_LABELS[gitRequest.group]}</Text>
+          <Text>[3] {GIT_PERMISSION_LABELS.all} · includes destructive operations</Text>
+        </Box>
+      )}
+      {step === "git-scope" && gitRequest && (
+        <Box marginTop={1} flexDirection="column">
+          <Text>
+            {ruleDecision === "deny" ? "Deny" : "Allow"}{" "}
+            {GIT_PERMISSION_LABELS[gitScope].toLowerCase()}
+          </Text>
+          {gitScope !== "exact" && <Text color={t.dim}>{GIT_PERMISSION_DETAILS[gitScope]}</Text>}
+          <Text>[s] This launch · [a] Save for project · [g] Save globally · [Esc] Back</Text>
+        </Box>
+      )}
+      {step === "main" && !gitRequest && (
         <Box marginTop={1} flexDirection="column">
           <Text>
             [<Text color={t.success}>y</Text>]{tool === "task" ? " launch once " : "es "}[

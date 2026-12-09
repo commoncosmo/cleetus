@@ -23,6 +23,7 @@ describe("buildGitTools", () => {
     expect(names(tools)).toEqual([
       "create_github_repo",
       "create_pr",
+      "git",
       "git_add",
       "git_branch",
       "git_commit",
@@ -42,7 +43,7 @@ describe("buildGitTools", () => {
     );
     expect(names(tools)).toContain("create_pr");
     expect(names(tools)).toContain("create_github_repo");
-    expect(tools.length).toBe(10);
+    expect(tools.length).toBe(11);
     expect(warnings).toEqual([]);
   });
 });

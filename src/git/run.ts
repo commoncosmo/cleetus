@@ -1,5 +1,5 @@
 import { execProgram } from "../sandbox/program";
-import type { Sandbox } from "../sandbox/types";
+import type { ExecOptions, Sandbox } from "../sandbox/types";
 
 export interface GitRunResult {
   exitCode: number | null;
@@ -16,15 +16,17 @@ export interface GitRunContext {
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000;
+type GitRunOptions = Pick<ExecOptions, "timeoutMs" | "protectProjectMetadata">;
 
 async function runBin(
   bin: string,
   sandbox: Sandbox,
   argv: string[],
   ctx: GitRunContext,
-  opts?: { timeoutMs?: number },
+  opts?: GitRunOptions,
 ): Promise<GitRunResult> {
   const options = {
+    ...opts,
     cwd: ctx.projectDir,
     signal: ctx.abortSignal,
     timeoutMs: opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -43,7 +45,7 @@ export function runGit(
   sandbox: Sandbox,
   argv: string[],
   ctx: GitRunContext,
-  opts?: { timeoutMs?: number },
+  opts?: GitRunOptions,
 ): Promise<GitRunResult> {
   return runBin("git", sandbox, argv, ctx, opts);
 }

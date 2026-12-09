@@ -2692,6 +2692,15 @@ export class AgentRuntime {
       const taskCapabilityTools = new Set<string>(
         turnRetrievalKind === null ? [] : SMALL_RETRIEVAL_TOOL_ROSTER,
       );
+      if (
+        /\b(?:git|branch(?:es)?|checkout|commit|pull request|push|fetch|clone|merge)\b/i.test(
+          taskRequest,
+        )
+      ) {
+        for (const tool of tools.all()) {
+          if (tool.name.startsWith("git_")) taskCapabilityTools.add(tool.name);
+        }
+      }
       if (codeInvestigation) {
         taskCapabilityTools.add("investigation_notes");
         taskCapabilityTools.add("code_search");

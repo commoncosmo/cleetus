@@ -16,6 +16,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { Box, Static, Text, render } from "ink";
 import type { Event } from "../../../src/events/types";
+import { gitPermissionRequest } from "../../../src/permission/git";
 import { subagentPermissionDetails } from "../../../src/tools/subagent/tool";
 import { BEGIN_SYNC, END_SYNC, createFrameWriter } from "../../../src/ui/tui/frame-writer";
 import { History } from "../../../src/ui/tui/history";
@@ -486,9 +487,54 @@ async function permissionSaveFailureKeepsPromptOpen() {
   }
 }
 
+async function gitApprovalChoices() {
+  const tty = fakeTty();
+  const stdin = Object.assign(new PassThrough(), {
+    isTTY: true,
+    setRawMode() {},
+    ref() {},
+    unref() {},
+  });
+  const actions: unknown[] = [];
+  const request = gitPermissionRequest("git_branch", { name: "topic" })!;
+  const app = render(
+    <PermissionPrompt
+      tool="git_branch"
+      summary="git switch -c topic"
+      gitRequest={request}
+      onResolve={(action) => {
+        actions.push(action);
+      }}
+    />,
+    { stdout: asStdout(tty), stdin: stdin as unknown as NodeJS.ReadStream, patchConsole: false },
+  );
+  try {
+    await settle(50);
+    assert.ok(tty.writes.join("").includes("This exact Git command"));
+    assert.ok(tty.writes.join("").includes("All Git operations (git *)"));
+    stdin.write("3");
+    await settle(60);
+    assert.equal(actions.length, 0, "selecting All Git must still require a scope choice");
+    assert.ok(tty.writes.join("").includes("Includes normal, remote, and destructive operations."));
+    stdin.write("\u001b");
+    await settle(60);
+    stdin.write("2");
+    await settle(60);
+    stdin.write("a");
+    await settle(60);
+    assert.deepEqual(actions, [
+      { kind: "grant", rule: { gitScope: "normal" }, scope: "project", decision: "allow" },
+    ]);
+  } finally {
+    app.unmount();
+    stdin.destroy();
+  }
+}
+
 try {
   await taskApprovalPages();
   await permissionSaveFailureKeepsPromptOpen();
+  await gitApprovalChoices();
   await framesAreAtomic();
   await dimensionsAndResize();
   await unsizedPtyDoesNotClear();

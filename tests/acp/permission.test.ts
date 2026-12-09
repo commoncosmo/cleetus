@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { mkdtempSync, realpathSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import {
@@ -133,6 +133,91 @@ describe("ACP permissions disabled", () => {
 });
 
 describe("makeAcpResolvePermission", () => {
+  it("rejects unsupported Git operations without offering a whole-tool grant", async () => {
+    const resolve = makeAcpResolvePermission(
+      clientThatThrowsIfAsked(),
+      "git-invalid",
+      emptyGrants(),
+      PROJECT,
+    );
+    expect(
+      await resolve({ tool: "git", args: { operation: "unknown" }, argsSummary: "git unknown" }),
+    ).toBe("deny");
+  });
+
+  it("uses one approval for a set of normal Git operations and prompts for destructive work", async () => {
+    const { client, calls } = clientPicking("allow_git_normal_session");
+    const resolve = makeAcpResolvePermission(client, "git-session", emptyGrants(), PROJECT);
+    expect(
+      await resolve({
+        tool: "git_branch",
+        args: { name: "topic" },
+        argsSummary: "git switch -c topic",
+      }),
+    ).toBe("allow");
+    expect(
+      await resolve({
+        tool: "git_commit",
+        args: { message: "Topic changes" },
+        argsSummary: "git commit",
+      }),
+    ).toBe("allow");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.options.map((option) => option.optionId)).toContain("allow_git_exact_session");
+    expect(
+      calls[0]!.options.find((option) => option.optionId === "allow_git_all_session")?.name,
+    ).toContain("includes destructive");
+
+    expect(
+      await resolve({
+        tool: "git_push",
+        args: { force: true },
+        argsSummary: "git push --force-with-lease",
+      }),
+    ).toBe("allow");
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.options.map((option) => option.optionId)).toContain(
+      "allow_git_destructive_session",
+    );
+    expect(calls[1]!.options.map((option) => option.optionId)).not.toContain(
+      "allow_git_remote_session",
+    );
+  });
+
+  it("persists a Git group and reuses it in a fresh session without a client prompt", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "cleetus-acp-git-"));
+    const projectDir = join(dir, "project");
+    try {
+      await mkdir(projectDir);
+      const persistPath = join(projectDir, ".cleetus", "permissions.yaml");
+      const globalPath = join(dir, "global.yaml");
+      const rules: PermissionRules = { project: [], global: [] };
+      const { client } = clientPicking("allow_git_remote_project");
+      const resolve = makeAcpResolvePermission(client, "git-first", emptyGrants(), projectDir, {
+        rules,
+        persistPath,
+        globalConfigPath: globalPath,
+      });
+      expect(
+        await resolve({ tool: "git", args: { operation: "fetch" }, argsSummary: "git fetch" }),
+      ).toBe("allow");
+      const saved = await loadPermissions({ projectDir, globalPath });
+      expect(saved.project).toMatchObject([{ gitScope: "remote", decision: "allow" }]);
+      const again = makeAcpResolvePermission(
+        clientThatThrowsIfAsked(),
+        "git-second",
+        emptyGrants(),
+        projectDir,
+        { rules: saved },
+      );
+      expect(
+        await again({ tool: "git", args: { operation: "pull" }, argsSummary: "git pull" }),
+      ).toBe("allow");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("maps allow_once to allow without recording a grant", async () => {
     const { client, calls } = clientPicking("allow_once");
     const grants = emptyGrants();

@@ -13,6 +13,8 @@ export function addRule(
     (r) =>
       r.decision === decision &&
       r.tool === partial.tool &&
+      r.gitScope === partial.gitScope &&
+      r.gitCommandHash === partial.gitCommandHash &&
       r.argsPattern === partial.argsPattern &&
       r.commandPattern === partial.commandPattern &&
       r.commandCwd === partial.commandCwd &&

@@ -14,6 +14,7 @@ const TOOL_KIND: Record<string, string> = {
   multi_edit: "edit",
   apply_patch: "edit",
   bash: "execute",
+  git: "execute",
   run_tests: "execute",
   smoke_run: "execute",
   web_fetch: "fetch",

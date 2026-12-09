@@ -6,12 +6,18 @@ import { CleetusError } from "../lib/errors";
 import { comparablePath } from "../lib/paths";
 import { type ProjectTrustOptions, readTrustedProjectFile } from "../security/project-trust";
 import { validCommandPattern } from "./command-pattern";
+import { GIT_PERMISSION_SCOPES } from "./git";
 import { realpathWithMissingParents } from "./path-guard";
 import type { PermissionRule, PermissionRules } from "./types";
 
 const RuleSchema = z
   .object({
     tool: z.string().optional(),
+    git_scope: z.enum(GIT_PERMISSION_SCOPES).optional(),
+    git_command_hash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     args_pattern: z.string().optional(),
     command_pattern: z
       .string()
@@ -29,6 +35,21 @@ const RuleSchema = z
     decision: z.enum(["allow", "deny", "ask"]),
   })
   .superRefine((rule, ctx) => {
+    if (rule.git_scope !== undefined || rule.git_command_hash !== undefined) {
+      if (
+        rule.git_scope === undefined ||
+        (rule.git_scope === "exact") !== (rule.git_command_hash !== undefined) ||
+        Object.entries(rule).some(
+          ([key, value]) =>
+            value !== undefined && !["decision", "git_scope", "git_command_hash"].includes(key),
+        )
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "git rules require git_scope and a git_command_hash only for exact grants",
+        });
+      }
+    }
     if (
       rule.command_pattern !== undefined ||
       rule.command_cwd !== undefined ||
@@ -109,6 +130,7 @@ async function readRules(path: string, approvedText?: string | null): Promise<Pe
   }
   return parsed.data.rules.map((r) => ({
     tool: r.tool,
+    ...(r.git_scope ? { gitScope: r.git_scope, gitCommandHash: r.git_command_hash } : {}),
     argsPattern: r.args_pattern,
     ...(r.command_pattern !== undefined
       ? {

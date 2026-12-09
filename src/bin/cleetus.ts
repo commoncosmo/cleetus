@@ -96,6 +96,7 @@ import { MemoryStore } from "../memory/store";
 import { commandShellIdentity, resolveCommandContext } from "../permission/command-pattern";
 import { stripBashAllowRules } from "../permission/degraded";
 import { evaluatePermission, evaluateRules } from "../permission/evaluator";
+import { type GitPermissionRequest, gitPermissionRequest } from "../permission/git";
 import { loadPermissions } from "../permission/loader";
 import { type PermissionMode, nextPriorMode } from "../permission/modes";
 import {
@@ -908,6 +909,8 @@ async function main(argv: string[]): Promise<number> {
       systemPrompt,
       projectDir,
       resolvePermission: async ({ tool, args, argsSummary, authorization }) => {
+        const gitRequest = gitPermissionRequest(tool, args);
+        if (tool === "git" && !gitRequest) return "deny";
         const commandContext =
           tool === "bash"
             ? await resolveCommandContext(args, projectDir, await commandShellIdentity(sandbox))
@@ -923,6 +926,7 @@ async function main(argv: string[]): Promise<number> {
           targetPath ?? undefined,
           authorization,
           commandContext,
+          gitRequest,
         );
         // Explicit deny always wins
         if (baseline === "deny") return "deny";
@@ -1192,6 +1196,7 @@ async function main(argv: string[]): Promise<number> {
     | ((
         req: {
           commandContext?: import("../permission/command-pattern").CommandContext;
+          gitRequest?: GitPermissionRequest;
           tool: string;
           argsSummary: string;
           details?: string;
@@ -1350,6 +1355,8 @@ async function main(argv: string[]): Promise<number> {
     systemPrompt,
     projectDir,
     resolvePermission: async ({ tool, args, argsSummary, authorization }) => {
+      const gitRequest = gitPermissionRequest(tool, args);
+      if (tool === "git" && !gitRequest) return "deny";
       const commandContext =
         tool === "bash"
           ? await resolveCommandContext(args, projectDir, await commandShellIdentity(sandbox))
@@ -1363,6 +1370,7 @@ async function main(argv: string[]): Promise<number> {
         targetPath ?? undefined,
         authorization,
         commandContext,
+        gitRequest,
       );
       // Explicit deny always wins
       if (baseline === "deny") return "deny";
@@ -1439,6 +1447,7 @@ async function main(argv: string[]): Promise<number> {
             tool,
             argsSummary: promptSummary,
             commandContext,
+            gitRequest,
             details: tool === "task" ? subagentPermissionDetails(args) : undefined,
             targetPath: targetPath ?? undefined,
           },

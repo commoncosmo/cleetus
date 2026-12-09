@@ -62,7 +62,7 @@ export class BashTool implements Tool {
   mutates = true;
   description =
     "Run a shell command via `bash -c`. Combined stdout/stderr is returned. Use `run_tests` " +
-    "instead for project test suites; it preserves failures while returning much less output.";
+    "instead for project test suites, and use the dedicated Git tools for Git operations.";
   parameters = {
     type: "object",
     properties: {
@@ -87,7 +87,7 @@ export class BashTool implements Tool {
   ) {
     if (sandbox.shell === "powershell") {
       this.description =
-        "Run a native PowerShell 7 command in the Windows sandbox. Use PowerShell syntax, not Bash. Native command failures and PowerShell errors fail the tool. Use run_tests for project test suites.";
+        "Run a native PowerShell 7 command in the Windows sandbox. Use PowerShell syntax, not Bash. Native command failures and PowerShell errors fail the tool. Use run_tests for project test suites and dedicated Git tools for Git operations.";
     }
   }
 
@@ -217,7 +217,7 @@ export class BashTool implements Tool {
       const writeDenied = writeRoot != null && looksLikeWriteDenial(combined);
       const gitMetadataDenied = writeDenied && /(?:^|[\\/\s'"])\.git[\\/]/m.test(combined);
       let errorMessage = gitMetadataDenied
-        ? `${base}\nGit metadata is read-only in the shell tool. Use git_branch to create and switch to a branch, or the dedicated Git tool for the requested operation.`
+        ? `${base}\nGit metadata is read-only in the shell tool. Use git_branch to create a branch, git for clone, fetch, pull, checkout, merge, or branch deletion, or the dedicated tool for staging, committing, and pushing.`
         : writeDenied
           ? `${base}\n${boundaryAdvisory(writeRoot)}`
           : base;
