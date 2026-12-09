@@ -1,3 +1,5 @@
+import { lstat } from "node:fs/promises";
+import { resolve } from "node:path";
 import type { Message, ToolCall } from "../providers/types";
 
 const IMPLEMENTATION_BASENAMES = new Set([
@@ -51,6 +53,32 @@ export function isImplementationPath(path: string): boolean {
     return true;
   }
   return SOURCE_EXTENSION_RE.test(normalized);
+}
+
+/** Git-aware builds and Tailwind can use ignore rules to select source files. Restrict the
+ * exemption to Cleetus state and an absent dotenv file, and preserve the order of other rules. */
+export async function onlyLocalStateIgnoreRulesChanged(
+  projectDir: string,
+  path: string,
+  before: string,
+  after: string,
+): Promise<boolean> {
+  if (path !== ".gitignore") return false;
+  const rules = (text: string, omitDotenv: boolean) =>
+    text
+      .split(/\r?\n/)
+      .filter((line) => line && !line.startsWith("#") && !/^\/?\.cleetus\/$/.test(line))
+      .filter((line) => !omitDotenv || !/^\/?\.env$/.test(line))
+      .join("\n");
+
+  if (rules(before, false) === rules(after, false)) return true;
+  if (rules(before, true) !== rules(after, true)) return false;
+  try {
+    await lstat(resolve(projectDir, ".env"));
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
 }
 
 function pathsFromWriteCall(call: ToolCall): string[] {

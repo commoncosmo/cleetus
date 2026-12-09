@@ -33,7 +33,7 @@ test("still running (timed out), no hang signal → ⏱ with a read-the-output n
     stdout: "VITE v6 ready in 312 ms\n➜ Local: http://localhost:1420/",
   });
   expect(out).toContain("⏱ still running after 10s");
-  expect(out.toLowerCase()).toContain("read the output");
+  expect(out).toContain("process liveness only");
   expect(out).toContain("VITE v6 ready");
 });
 

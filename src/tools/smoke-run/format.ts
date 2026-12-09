@@ -12,6 +12,7 @@ export interface SmokeRunResult {
   maxLines: number;
   /** PIDs that survived teardown (from ExecResult.survivors); appended as a warning. */
   survivors?: number[];
+  readiness?: string;
 }
 
 /**
@@ -28,7 +29,9 @@ export function formatSmokeResult(r: SmokeRunResult): string {
     if (hang) {
       verdict = `⚠ likely stuck after ${r.seconds}s — did not exit, and the output signals a hang rather than a healthy long-running process: ${hang.hint}`;
     } else {
-      verdict = `⏱ still running after ${r.seconds}s — did not exit on its own. For a server, watcher, or GUI this usually means it started; READ the output below for hang or error signals (e.g. "waiting for…", "connection refused", a stack trace) before trusting it.`;
+      verdict = r.readiness
+        ? `⏱ still running after ${r.seconds}s`
+        : `⏱ still running after ${r.seconds}s — process liveness only. Check the output for startup errors and use readyUrl to verify an HTTP server responds.`;
     }
   } else if (r.exitCode === 0) {
     verdict = "✓ exited cleanly (code 0)";
@@ -39,7 +42,7 @@ export function formatSmokeResult(r: SmokeRunResult): string {
   const teardown = r.timedOut
     ? "\nThe probe has ended and its process tree has been stopped; no background server is retained."
     : "";
-  const head = `${verdict}${teardown}\n$ ${r.command}`;
+  const head = `${verdict}${r.readiness ? `\n${r.readiness}` : ""}${teardown}\n$ ${r.command}`;
   const body = combined.length === 0 ? head : `${head}\n${cappedHeadTail(combined, r.maxLines)}`;
   const warning = survivorWarning(r.survivors);
   return warning ? `${body}\n${warning}` : body;

@@ -121,11 +121,44 @@ Run \`bun test\`, \`bun run build\`, and a smoke run.
           key: "smoke_run:bun run dev",
           command: "bun run dev",
           ok: true,
-          detail: "ready",
+          detail: "HTTP 200",
           evidence: "launch",
+          endpoint: { command: "bun run dev", url: "http://localhost:5173/health", reached: true },
         },
       ]),
     ).toEqual(["render"]);
+  });
+
+  it("requires an observed launch or endpoint before checking off launch verification", () => {
+    const liveness = {
+      key: "smoke_run:bun run dev",
+      command: "bun run dev",
+      ok: true,
+      detail: "⏱ still running after 1s",
+      evidence: "launch" as const,
+    };
+    const browserSuite = {
+      key: "render_check:suite:bunx playwright test",
+      command: "bunx playwright test",
+      ok: true,
+      detail: "1 passed",
+      evidence: "render" as const,
+    };
+    expect(missingVerificationEvidence(["launch", "render"], [liveness, browserSuite])).toEqual([
+      "launch",
+    ]);
+    expect(
+      missingVerificationEvidence(
+        ["launch", "render"],
+        [
+          {
+            ...browserSuite,
+            key: "render_check:launch:bun run dev",
+            endpoint: { command: "bun run dev", url: "http://localhost:5173/", reached: true },
+          },
+        ],
+      ),
+    ).toEqual([]);
   });
 
   it("accepts an explicitly promised empty file as present", async () => {

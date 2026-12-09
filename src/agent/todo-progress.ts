@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import type { TodoItem } from "../tools/types";
+import { hasVerifiedLaunch } from "./completion-audit";
 import type { VerificationResult } from "./types";
 
 export interface SeededTodoContract {
@@ -329,9 +330,7 @@ export function missingVerificationEvidence(
     if (requirement === "render") {
       return !results.some((result) => result.ok && result.evidence === "render");
     }
-    return !results.some(
-      (result) => result.ok && (result.evidence === "launch" || result.evidence === "render"),
-    );
+    return !results.some(hasVerifiedLaunch);
   });
 }
 

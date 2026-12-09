@@ -548,7 +548,7 @@ export class RenderCheckTool implements Tool {
           errorMessage: "render_check expectStyled must be a boolean when provided",
         };
       }
-      return this.runSelfContained(
+      const result = await this.runSelfContained(
         launchCommand,
         url,
         typeof expectedText === "string" ? expectedText.trim() : undefined,
@@ -557,6 +557,14 @@ export class RenderCheckTool implements Tool {
         expectStyled === true,
         ctx,
       );
+      return {
+        ...result,
+        verificationEndpoint: {
+          command: stripLeadingProjectCd(launchCommand, ctx.projectDir),
+          url,
+          reached: result.ok,
+        },
+      };
     }
     if (!isBrowserRenderCommand(command)) {
       return {

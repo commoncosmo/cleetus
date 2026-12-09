@@ -252,6 +252,11 @@ test("self-contained mode launches the app and accepts client-rendered DOM", asy
   expect(result.output).toContain("matching expected feature text: Chat ready");
   expect(result.output).toContain("stateful interactions not tested");
   expect(result.output).not.toContain("visual-sanity");
+  expect(result.verificationEndpoint).toEqual({
+    command: "bun run dev -- --port 5173",
+    url: "http://localhost:5173/chat",
+    reached: true,
+  });
   expect(commands).toHaveLength(2);
 });
 

@@ -103,6 +103,8 @@ export interface ToolResult {
    *  initial render. */
   verificationInteraction?: boolean;
   verificationControl?: string;
+  /** Endpoint checked while running an explicit launch command. */
+  verificationEndpoint?: { command: string; url: string; reached: boolean };
   /** Validated structured output retained in the event log and bridged to ACP `rawOutput`.
    *  Text in `output` remains the fallback for clients that only render tool prose. */
   structuredContent?:

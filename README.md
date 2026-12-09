@@ -701,6 +701,12 @@ test dependencies just to obtain a passing check. A focused test pass does not v
 | `max_seconds` | `30` | Ceiling the requested window is clamped to. |
 | `max_output_lines` | `100` | Cap on captured output. |
 
+For an HTTP server, pass `readyUrl` (for example, `http://localhost:3000/health`) to
+check for a 2xx response inside the command's sandbox. The endpoint must use an unused
+loopback port and Bun must be available in the sandbox. A running process on its own
+establishes liveness. For a web UI, a self-contained `render_check` can verify both the
+server launch and the page in the same call.
+
 **`checkpoint`** — `/rewind`
 
 | Key | Default | Meaning |

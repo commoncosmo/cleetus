@@ -114,4 +114,75 @@ test("forwards cwd, signal, and the clamped timeout to exec", async () => {
 test("serialize returns the command for the permission prompt", () => {
   const tool = new SmokeRunTool(fakeSandbox({}), DEFAULT_SMOKE_RUN);
   expect(tool.serialize({ command: "bun run dev" })).toBe("bun run dev");
+  expect(tool.serialize({ command: "bun run dev", readyUrl: "http://localhost:3000/health" })).toBe(
+    "bun run dev → http://localhost:3000/health",
+  );
+});
+
+test("readiness checks a loopback endpoint via the same sandbox and captures the HTTP result", async () => {
+  const command = "bun run dev";
+  const readyUrl = "http://localhost:3000/health";
+  const calls: string[][] = [];
+  const sandbox = {
+    ...fakeSandbox({ exitCode: null, timedOut: true }),
+    async execArgv(argv: string[], options: ExecOptions) {
+      expect(options.cwd).toBe("/proj");
+      calls.push(argv.slice(-2));
+      return fakeSandbox({ stdout: argv.at(-2) === "wait-for-ready" ? "204\n" : "" }).exec(
+        "",
+        options,
+      );
+    },
+  };
+  const result = await new SmokeRunTool(sandbox, DEFAULT_SMOKE_RUN).run(
+    { command, readyUrl },
+    ctx(),
+  );
+  expect(calls).toEqual([
+    ["check-port", readyUrl],
+    ["wait-for-ready", readyUrl],
+  ]);
+  expect(result.verificationEndpoint).toEqual({ command, url: readyUrl, reached: true });
+  expect(result.output).toContain(`${readyUrl} returned HTTP 204`);
+});
+
+test("strict readiness rejects a liveness-only process", async () => {
+  const command = "bun run dev";
+  const readyUrl = "http://localhost:3000/health";
+  const sandbox = {
+    ...fakeSandbox({ exitCode: null, timedOut: true }),
+    async execArgv(argv: string[], options: ExecOptions) {
+      return fakeSandbox(
+        argv.at(-2) === "wait-for-ready" ? { exitCode: null, timedOut: true } : {},
+      ).exec("", options);
+    },
+  };
+  const result = await new SmokeRunTool(sandbox, DEFAULT_SMOKE_RUN).run(
+    { command, readyUrl },
+    ctx(),
+  );
+  expect(result.ok).toBe(false);
+  expect(result.verificationEndpoint?.reached).toBe(false);
+  expect(result.errorMessage).toContain(`No successful HTTP response from ${readyUrl}`);
+});
+
+test("readiness refuses non-loopback URLs and already-listening ports before launching", async () => {
+  let launched = false;
+  const sandbox = {
+    ...fakeSandbox({}, () => {
+      launched = true;
+    }),
+    async execArgv(_argv: string[], options: ExecOptions) {
+      return fakeSandbox({ exitCode: 2 }).exec("", options);
+    },
+  };
+  const tool = new SmokeRunTool(sandbox, DEFAULT_SMOKE_RUN);
+  const command = "bun run dev";
+  expect(
+    (await tool.run({ command, readyUrl: "http://localhost.example/health" }, ctx())).errorMessage,
+  ).toContain("must be an HTTP URL on localhost");
+  expect(
+    (await tool.run({ command, readyUrl: "http://127.0.0.1:3000/health" }, ctx())).errorMessage,
+  ).toContain("already in use");
+  expect(launched).toBe(false);
 });

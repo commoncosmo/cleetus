@@ -416,6 +416,12 @@ test("verificationCommandKey tracks quality commands but ignores exploratory bas
   expect(verificationCommandKey("smoke_run", { command: "cleetus --tui alt" })).toBe(
     "smoke_run:cleetus --tui alt",
   );
+  expect(
+    verificationCommandKey("smoke_run", {
+      command: "bun run dev",
+      readyUrl: "http://localhost:3000/health",
+    }),
+  ).toBe("smoke_run:bun run dev->http://localhost:3000/health");
   expect(verificationCommandKey("bash", { command: "bun test" })).toBe("bash:bun test");
   expect(verificationCommandKey("bash", { command: "bun run lint" })).toBe("bash:bun run lint");
   expect(verificationCommandKey("bash", { command: "tsc --noEmit" })).toBe("bash:tsc --noEmit");
