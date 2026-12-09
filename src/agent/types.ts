@@ -49,6 +49,8 @@ export interface RunTurnResult {
 export interface VerificationResult {
   execution?: ToolResult["verification"];
   control?: string;
+  interaction?: boolean;
+  endpoint?: ToolResult["verificationEndpoint"];
   key: string;
   command: string;
   ok: boolean;

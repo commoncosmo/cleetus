@@ -1419,7 +1419,7 @@ describe("AgentRuntime", () => {
       );
     expect(reminder?.content).toContain("tests/example.test.ts: tests 2->1");
     expect(reminder?.content).toContain("no successful test command was recorded");
-    expect(reminder?.content).toContain("did not reach that runtime path");
+    expect(reminder?.content).toContain("App startup was not verified.");
     expect(
       log
         .query(session.id)
@@ -1601,126 +1601,203 @@ describe("AgentRuntime", () => {
     ).toBe(true);
   });
 
-  it("skips semantic audit for focused UI work with current test and render evidence", async () => {
-    const writePage: Tool = {
-      name: "write_file",
-      description: "write",
-      parameters: {
-        type: "object",
-        properties: { path: { type: "string" }, content: { type: "string" } },
-        required: ["path", "content"],
-      },
-      serialize: () => "write page",
-      run: async (_args, ctx) => ({
-        ok: true,
-        output: "wrote page",
-        diff: {
-          path: join(ctx.projectDir, "index.html"),
-          before: "",
-          after: "<main>forecast</main>",
-          created: true,
+  it.each([
+    {
+      name: "Cleetus state and an absent .env are ignored",
+      path: ".gitignore",
+      after: "node_modules/\n\n# Cleetus session files\n.cleetus/\n.env\n",
+      current: true,
+    },
+    {
+      name: "a browser check is repeated after ignoring Cleetus state",
+      path: ".gitignore",
+      after: "node_modules/\n.cleetus/\n",
+      current: true,
+      replay: true,
+    },
+    {
+      name: "a source directory is ignored",
+      path: ".gitignore",
+      after: "node_modules/\nsrc/\n",
+      current: false,
+    },
+    {
+      name: "an existing .env is ignored",
+      path: ".gitignore",
+      after: "node_modules/\n.env\n",
+      current: false,
+      dotenv: true,
+    },
+    {
+      name: "the app stylesheet changes",
+      path: "src/index.css",
+      after: "main { display: none; }\n",
+      current: false,
+    },
+  ])(
+    "checks whether browser evidence is current after $name",
+    async ({ path, after, current, dotenv, replay }) => {
+      await writeFile(join(dir, ".gitignore"), "node_modules/\n");
+      if (dotenv) await writeFile(join(dir, ".env"), "VITE_LAYOUT=grid\n");
+      const bash: Tool = {
+        name: "bash",
+        description: "shell",
+        parameters: {
+          type: "object",
+          properties: { command: { type: "string" } },
+          required: ["command"],
         },
-      }),
-    };
-    const bash: Tool = {
-      name: "bash",
-      description: "shell",
-      parameters: {
-        type: "object",
-        properties: { command: { type: "string" } },
-        required: ["command"],
-      },
-      serialize: () => "bun test",
-      run: async () => ({ ok: true, output: "3 pass" }),
-    };
-    const smokeRun: Tool = {
-      name: "smoke_run",
-      description: "smoke",
-      parameters: {
-        type: "object",
-        properties: { command: { type: "string" } },
-        required: ["command"],
-      },
-      serialize: () => "bunx playwright test",
-      run: async () => ({
-        ok: true,
-        output: "✓ exited cleanly (code 0)\n1 passed",
-      }),
-    };
-    tools.register(writePage);
-    tools.register(bash);
-    tools.register(smokeRun);
-    providers.register(
-      "lm",
-      new ScriptedProvider([
-        [
-          {
-            type: "tool-call",
-            call: {
-              id: "page",
-              name: "write_file",
-              args: { path: "index.html", content: "<main>forecast</main>" },
+        serialize: () => "bun test",
+        run: async () => ({ ok: true, output: "3 pass" }),
+      };
+      const launchCommand = "bunx vite --port 5199";
+      const url = "http://localhost:5199";
+      const renderArgs = {
+        launchCommand,
+        url,
+        expectedText: "Vite + React + Tailwind",
+      };
+      let browserRuns = 0;
+      const renderCheck: Tool = {
+        name: "render_check",
+        description: "browser check",
+        parameters: {
+          type: "object",
+          properties: {
+            launchCommand: { type: "string" },
+            url: { type: "string" },
+            expectedText: { type: "string" },
+          },
+          required: ["launchCommand", "url", "expectedText"],
+        },
+        serialize: () => `${launchCommand} → ${url}`,
+        run: async () => {
+          browserRuns++;
+          return {
+            ok: true,
+            output: "✓ browser control render check passed",
+            verificationEndpoint: { command: launchCommand, url, reached: true },
+            verificationControl: "About",
+            verificationInteraction: true,
+          };
+        },
+      };
+      tools.register(new WriteFileTool());
+      tools.register(bash);
+      tools.register(renderCheck);
+      const final: StreamEvent[] = [
+        {
+          type: "text-delta",
+          text: "Implemented the page. Tests pass. The dev server launched via `bunx vite --port 5199`. A browser check confirmed the page renders Vite + React + Tailwind.",
+        },
+        { type: "finish", reason: "stop" },
+      ];
+      const repeatBrowser: StreamEvent[] = [
+        {
+          type: "tool-call",
+          call: { id: "browser-repeat", name: "render_check", args: renderArgs },
+        },
+        { type: "finish", reason: "tool-calls" },
+      ];
+      providers.register(
+        "lm",
+        new ScriptedProvider([
+          [
+            {
+              type: "tool-call",
+              call: {
+                id: "page",
+                name: "write_file",
+                args: { path: "index.html", content: "<main>forecast</main>" },
+              },
             },
-          },
-          { type: "finish", reason: "tool-calls" },
-        ],
-        [
-          {
-            type: "tool-call",
-            call: { id: "tests", name: "bash", args: { command: "bun test" } },
-          },
-          { type: "finish", reason: "tool-calls" },
-        ],
-        [
-          {
-            type: "tool-call",
-            call: {
-              id: "smoke",
-              name: "smoke_run",
-              args: { command: "bunx playwright test" },
+            { type: "finish", reason: "tool-calls" },
+          ],
+          [
+            {
+              type: "tool-call",
+              call: { id: "browser", name: "render_check", args: renderArgs },
             },
-          },
-          { type: "finish", reason: "tool-calls" },
-        ],
-        [
-          {
-            type: "text-delta",
-            text: "Implemented the page. Tests pass and the development server launches.",
-          },
-          { type: "finish", reason: "stop" },
-        ],
-      ]),
-    );
-    const runtime = new AgentRuntime({
-      providers,
-      tools,
-      dispatcher: new ToolDispatcher(tools),
-      log,
-      router: staticRouter({ provider: "lm", model: "m" }),
-      systemPrompt: () => "",
-      projectDir: dir,
-      resolvePermission: async () => "allow",
-      maxToolLoops: 10,
-      completionAudit: true,
-    });
-    const session = sessions.create({ provider: "lm", model: "m" });
+            { type: "finish", reason: "tool-calls" },
+          ],
+          [
+            {
+              type: "tool-call",
+              call: {
+                id: "later-edit",
+                name: "write_file",
+                args: { path, content: after },
+              },
+            },
+            { type: "finish", reason: "tool-calls" },
+          ],
+          [
+            {
+              type: "tool-call",
+              call: { id: "tests", name: "bash", args: { command: "bun test" } },
+            },
+            { type: "finish", reason: "tool-calls" },
+          ],
+          ...(replay ? [repeatBrowser] : []),
+          final,
+          final,
+        ]),
+      );
+      const runtime = new AgentRuntime({
+        providers,
+        tools,
+        dispatcher: new ToolDispatcher(tools),
+        log,
+        router: staticRouter({ provider: "lm", model: "m" }),
+        systemPrompt: () => "",
+        projectDir: dir,
+        resolvePermission: async () => "allow",
+        maxToolLoops: 10,
+        completionAudit: true,
+      });
+      const session = sessions.create({ provider: "lm", model: "m" });
 
-    const result = await runtime.runTurn(
-      session.id,
-      "Create a simple html/tailwind page to display the forecast",
-    );
+      const result = await runtime.runTurn(
+        session.id,
+        "Create a simple html/tailwind page to display the forecast",
+      );
 
-    expect(result.assistantText).toContain("Implemented the page");
-    expect(
-      log
-        .query(session.id)
-        .some(
-          (event) =>
-            event.type === "notice" &&
-            (event.payload as { kind?: string }).kind === "completion_audit",
-        ),
-    ).toBe(false);
-  });
+      expect(result.assistantText).toContain("Implemented the page");
+      expect(browserRuns).toBe(1);
+      expect(await readFile(join(dir, path), "utf8")).toBe(after);
+      if (!current) {
+        expect(result.assistantText).toContain(
+          "Browser rendering was not verified for the final app state.",
+        );
+        return;
+      }
+      expect(result.assistantText).not.toContain("Verification limitations recorded by Cleetus");
+      if (replay) {
+        expect(
+          log
+            .query(session.id)
+            .find(
+              (event) =>
+                event.type === "tool_call_end" &&
+                (event.payload as { call?: { id?: string } }).call?.id === "browser-repeat",
+            )?.payload,
+        ).toMatchObject({
+          verificationEndpoint: { command: launchCommand, url, reached: true },
+          verificationControl: "About",
+          verificationInteraction: true,
+        });
+      }
+      expect(
+        log
+          .query(session.id)
+          .some(
+            (event) =>
+              event.type === "notice" &&
+              (event.payload as { kind?: string }).kind === "completion_audit",
+          ),
+      ).toBe(false);
+    },
+  );
 
   it("inherits render verification from an approved spec loaded from disk", async () => {
     await mkdir(join(dir, "docs/specs"), { recursive: true });

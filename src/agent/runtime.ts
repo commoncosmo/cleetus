@@ -72,7 +72,7 @@ import {
   filterToolsForCapability,
   hiddenToolRedirect,
 } from "./capability";
-import { isImplementationPath } from "./change-kind";
+import { isImplementationPath, onlyLocalStateIgnoreRulesChanged } from "./change-kind";
 import { CodingProgressGuard } from "./coding-progress";
 import {
   classifyTask,
@@ -88,6 +88,7 @@ import {
   completionAuditReminder,
   completionAuditScopeBlock,
   hasImplementationChanges,
+  hasVerifiedLaunch,
   isTestPath,
   shouldRunCompletionAudit,
   testCoverageRegressions,
@@ -469,7 +470,8 @@ export function verificationCommandKey(tool: string, args: unknown): string | nu
   if (tool === "smoke_run") {
     const command =
       typeof record.command === "string" ? normalizePackageCheck(record.command).trim() : "";
-    return command ? `smoke_run:${command.replace(/\s+/g, " ")}` : "smoke_run:default";
+    const url = typeof record.readyUrl === "string" ? `->${record.readyUrl.trim()}` : "";
+    return `smoke_run:${command.replace(/\s+/g, " ") || "default"}${url}`;
   }
   if (tool === "run_tests") {
     if (typeof record.check === "string" && record.check !== "test")
@@ -4617,9 +4619,7 @@ export class AgentRuntime {
           }
           const hasCurrentHealthySmoke = [...verificationResults.values()].some(
             (verification) =>
-              verification.ok &&
-              verification.key.startsWith("smoke_run:") &&
-              (verification.evidence === "launch" || verification.evidence === "render"),
+              verification.key.startsWith("smoke_run:") && hasVerifiedLaunch(verification),
           );
           // When the user is reporting that the built app is broken at runtime, the model needs to
           // inspect the running server to diagnose (the passing smoke is exactly what it must look
@@ -4872,6 +4872,8 @@ export class AgentRuntime {
                   ok: true as const,
                   output: cachedVerification.detail,
                   verificationControl: cachedVerification.control,
+                  verificationInteraction: cachedVerification.interaction,
+                  verificationEndpoint: cachedVerification.endpoint,
                   verification: cachedVerification.execution,
                 }
               : await dispatcher.dispatch({
@@ -5164,6 +5166,8 @@ export class AgentRuntime {
               key: verificationKey,
               command: result.verification?.command ?? summary,
               control: result.verificationControl,
+              interaction: result.verificationInteraction,
+              endpoint: result.verificationEndpoint,
               execution: result.verification,
               ok: verificationOk,
               detail: detail.split("\nVerification record:")[0]!,
@@ -5524,14 +5528,32 @@ export class AgentRuntime {
           if (result.ok && result.diff?.path) {
             editedPaths.push(result.diff.path);
             successfulEdits++;
-            trackedEditEpoch++;
-            // A passing check describes the tree before this edit and must not support final
-            // completion claims afterward. Isolated-baseline evidence describes a separate tree
-            // and remains useful for classifying known failures.
-            for (const [key, verification] of verificationResults) {
-              if (!verification.baseline) verificationResults.delete(key);
-            }
             const relativePath = relative(projectDir, result.diff.path);
+            const priorEditEpoch = trackedEditEpoch++;
+            const keepBrowserEvidence = await onlyLocalStateIgnoreRulesChanged(
+              projectDir,
+              relativePath,
+              result.diff.before,
+              result.diff.after,
+            );
+            // Invalidate checks from before the edit. An observed browser result survives ignore
+            // edits limited to local state. Baseline checks describe a separate tree.
+            for (const [key, verification] of verificationResults) {
+              if (verification.baseline) continue;
+              if (
+                keepBrowserEvidence &&
+                verification.ok &&
+                verification.evidence === "render" &&
+                verification.endpoint?.reached
+              ) {
+                if (verificationEpochs.get(key) === priorEditEpoch)
+                  verificationEpochs.set(key, trackedEditEpoch);
+                continue;
+              }
+              verificationResults.delete(key);
+              verificationEpochs.delete(key);
+              verificationReplayContexts.delete(key);
+            }
             if (isImplementationPath(relativePath)) routingSourceEditEpoch++;
             turnEditedPaths.add(relativePath);
             successfulSetupActions.clear();

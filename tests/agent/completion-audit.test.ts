@@ -24,9 +24,10 @@ describe("completion audit", () => {
     key: "smoke_run:bun run dev",
     command: "bun run dev",
     ok: true,
-    detail: "⏱ bun run dev still running after 5s\nready",
+    detail: "⏱ still running after 5s\nhttp://localhost:5173/health returned HTTP 200.",
     scope: "focused",
     evidence: "launch",
+    endpoint: { command: "bun run dev", url: "http://localhost:5173/health", reached: true },
   };
   const passingRender: VerificationResult = {
     key: "bash:bunx playwright test",
@@ -240,7 +241,7 @@ describe("completion audit", () => {
         [failed],
       ),
     ).toEqual([
-      "the draft claims a launch/render path worked, but recorded smoke evidence did not reach that runtime path",
+      "App startup was not verified.",
       "the draft calls failures pre-existing without a recorded isolated-baseline verification",
     ]);
   });
@@ -260,27 +261,78 @@ describe("completion audit", () => {
     };
     expect(
       unsupportedCompletionClaims("The alternate UI launches and renders.", [help, noProvider]),
-    ).toContain(
-      "the draft claims a launch/render path worked, but recorded smoke evidence did not reach that runtime path",
-    );
+    ).toContain("App startup was not verified.");
   });
 
   it("does not flag an explicitly qualified launch limitation as a success claim", () => {
     expect(unsupportedCompletionClaims("The runtime launch path was not verified.", [])).toEqual(
       [],
     );
+    expect(unsupportedCompletionClaims("To launch the server, run `bun run dev`.", [])).toEqual([]);
   });
 
-  it("accepts a healthy runtime smoke verdict as launch evidence", () => {
-    const smoke: VerificationResult = {
-      key: "smoke_run:bun run dev",
-      command: "bun run dev",
-      ok: true,
-      detail: "⏱ bun run dev still running after 5s\nready on http://localhost:5173",
-    };
+  it("credits an HTTP response but reports a smoke check that only established liveness", () => {
     expect(
-      unsupportedCompletionClaims("The development server launches correctly.", [smoke]),
+      unsupportedCompletionClaims("The development server launches correctly.", [passingSmoke]),
     ).toEqual([]);
+    expect(
+      unsupportedCompletionClaims("The development server launches correctly.", [
+        {
+          ...passingSmoke,
+          detail: "⏱ still running after 1s",
+          endpoint: undefined,
+        },
+      ]),
+    ).toEqual([
+      "The smoke check confirmed the process stayed running. App readiness was not verified.",
+    ]);
+    expect(
+      unsupportedCompletionClaims("The development server launches correctly.", [
+        {
+          ...passingSmoke,
+          ok: false,
+          endpoint: { ...passingSmoke.endpoint!, reached: false },
+        },
+      ]),
+    ).toEqual(["Server readiness at http://localhost:5173/health was not verified."]);
+  });
+
+  it("accepts the vtest browser launch and scopes it to the command and URL checked", () => {
+    const command = "bunx vite --port 5199";
+    const url = "http://localhost:5199";
+    const probe: VerificationResult = {
+      key: "render_check:launch:bunx vite --port <port>->http://localhost:<port>/::Welcome to the app. Content coming soon. | About | A little about this project goes here.",
+      command,
+      ok: true,
+      detail:
+        '✓ browser control render check passed\nopened http://localhost:5199; clicked "About" and matched A little about this project goes here.',
+      evidence: "render",
+      endpoint: { command, url, reached: true },
+    };
+    const draft =
+      'Dev server launched via `bunx vite --port 5199`, home page rendered "Welcome to the app. Content coming soon."';
+    expect(unsupportedCompletionClaims(draft, [probe], { requiresRenderEvidence: true })).toEqual(
+      [],
+    );
+    expect(
+      unsupportedCompletionClaims("The server launched at http://localhost:5199/.", [probe]),
+    ).toEqual([]);
+    expect(
+      unsupportedCompletionClaims("The server launched at http://localhost:4200/.", [probe]),
+    ).toEqual(["Server readiness at http://localhost:4200/ was not verified."]);
+    expect(unsupportedCompletionClaims("The production preview server launched.", [probe])).toEqual(
+      ["Server readiness was not verified."],
+    );
+    expect(unsupportedCompletionClaims(draft.replace(command, "bun run preview"), [probe])).toEqual(
+      ["App startup with `bun run preview` was not verified."],
+    );
+    for (const insufficient of [
+      passingRender,
+      { ...probe, baseline: true },
+      { ...probe, ok: false },
+    ]) {
+      expect(unsupportedCompletionClaims(draft, [insufficient])).not.toEqual([]);
+    }
   });
 
   it("requires browser-level evidence for render claims", () => {
@@ -288,9 +340,7 @@ describe("completion audit", () => {
       unsupportedCompletionClaims("The page renders correctly.", [passingSmoke], {
         requiresRenderEvidence: true,
       }),
-    ).toContain(
-      "the draft claims a rendered presentation worked, but no browser/render verification was recorded",
-    );
+    ).toContain("Browser rendering was not verified for the final app state.");
     expect(
       unsupportedCompletionClaims("The page renders correctly.", [passingRender], {
         requiresRenderEvidence: true,
@@ -351,7 +401,7 @@ describe("completion audit", () => {
     expect(text).toContain("raw setters/refs");
     expect(text).toContain("one tool-call batch");
     expect(text).toContain("status=$?");
-    expect(text).toContain("Use `smoke_run`");
+    expect(text).toContain("`smoke_run` with readyUrl");
     expect(text).toContain("Never use git stash");
     expect(text).toContain("CLEETUS_VERIFICATION_BASELINE=1");
     expect(text).toContain("Files changed during this turn");

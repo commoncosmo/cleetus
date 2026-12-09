@@ -162,15 +162,27 @@ function isTestVerification(result: VerificationResult): boolean {
   return /(?:run_tests|\btest\b|vitest|jest|playwright|mocha|ava|pytest)/i.test(result.key);
 }
 
-function isRuntimeSmoke(result: VerificationResult): boolean {
-  if (!result.ok || !/^smoke_run:/i.test(result.key)) return false;
+function isCompletedSmoke(result: VerificationResult): boolean {
+  if (!result.key.startsWith("smoke_run:") || result.evidence === "render") return false;
   if (/\s(?:--help|-h|--version)(?:\s|$)/i.test(result.command)) return false;
-  if (!/^(?:✓|⏱)/m.test(result.detail) || /^[✗⚠]/m.test(result.detail)) return false;
+  if (
+    /^(?:(?:bun|npm|pnpm|yarn)\s+(?:(?:run\s+)?(?:test|build|lint|typecheck)|install|add)\b|(?:bunx|npx)\s+vite\s+build\b)/i.test(
+      result.command,
+    )
+  ) {
+    return false;
+  }
+  if (!result.detail.startsWith("✓") || /^[✗⚠]/m.test(result.detail)) return false;
   return !/no models? available|no provider|did not reach|without reaching/i.test(result.detail);
 }
 
+export function hasVerifiedLaunch(result: VerificationResult): boolean {
+  if (!result.ok || result.baseline) return false;
+  return result.endpoint ? result.endpoint.reached : isCompletedSmoke(result);
+}
+
 function isRenderEvidence(result: VerificationResult): boolean {
-  if (!result.ok) return false;
+  if (!result.ok || result.baseline) return false;
   if (result.evidence === "render") return true;
   return /\b(?:playwright\s+test|cypress\s+run)\b/i.test(`${result.key} ${result.command}`);
 }
@@ -200,18 +212,73 @@ export function shouldRunCompletionAudit(args: {
   if (args.requiresRenderEvidence) {
     return !(passingTest && current.some(isRenderEvidence));
   }
-  const passingSmoke = current.some(isRuntimeSmoke);
-  return !(passingTest && passingSmoke);
+  return !(passingTest && current.some(hasVerifiedLaunch));
 }
 
-function claimsSuccess(text: string, pattern: RegExp): boolean {
+function successClaims(text: string, pattern: RegExp): string[] {
   const sentences = text.split(/(?<=[.!?])\s+|\n+/);
-  return sentences.some((sentence) => {
+  return sentences.filter((sentence) => {
     if (!pattern.test(sentence)) return false;
     return !/\b(?:not|never|unverified|could(?:n't| not)|did(?:n't| not)|was(?:n't| not)|without)\b/i.test(
       sentence,
     );
   });
+}
+
+function endpointAddress(value: string): string {
+  const url = URL.parse(value.replace(/[.,;:!?)]*$/, ""));
+  return url ? `${url.origin}${url.pathname}${url.search}` : value;
+}
+
+function launchGap(claim: string, results: VerificationResult[]): string | null {
+  const urls = (claim.match(/https?:\/\/[^\s`"'<>]+/gi) ?? []).map(endpointAddress);
+  const commands = [...claim.matchAll(/`([^`]+)`/g)]
+    .map((match) => match[1]!.trim().replace(/\s+/g, " "))
+    .filter((command) =>
+      /^(?:bunx?\s|npx\s|npm\s|pnpm\s|yarn\s|node\s|python3?\s|cargo\s|go\s|cleetus\b|\.\/)/i.test(
+        command,
+      ),
+    );
+  const requiresEndpoint = /\b(?:server|serves?|listens?)\b/i.test(claim);
+  const production = /\b(?:production|preview)\s+(?:server|build)\b/i.test(claim);
+  const matching = results.filter((result) => {
+    if (result.baseline) return false;
+    const command = (result.endpoint?.command ?? result.command).trim().replace(/\s+/g, " ");
+    const devServer = /\bdev\b|^(?:bunx|npx)\s+vite\b(?!\s+preview\b)/i.test(command);
+    return (
+      (commands.length === 0 || commands.every((candidate) => candidate === command)) &&
+      !(production && devServer)
+    );
+  });
+  if (urls.length > 0) {
+    const missingUrl = urls.find(
+      (url) =>
+        !matching.some(
+          (result) =>
+            result.endpoint &&
+            endpointAddress(result.endpoint.url) === url &&
+            hasVerifiedLaunch(result),
+        ),
+    );
+    return missingUrl ? `Server readiness at ${missingUrl} was not verified.` : null;
+  }
+  if (
+    matching.some((result) => hasVerifiedLaunch(result) && (!requiresEndpoint || result.endpoint))
+  ) {
+    return null;
+  }
+
+  const url = matching.find((result) => result.endpoint)?.endpoint?.url;
+  if (url) return `Server readiness at ${url} was not verified.`;
+  if (
+    matching.some(
+      (result) => result.ok && result.key.startsWith("smoke_run:") && result.detail.startsWith("⏱"),
+    )
+  ) {
+    return "The smoke check confirmed the process stayed running. App readiness was not verified.";
+  }
+  if (commands.length === 1) return `App startup with \`${commands[0]}\` was not verified.`;
+  return requiresEndpoint ? "Server readiness was not verified." : "App startup was not verified.";
 }
 
 /** Claims in a draft final response that are not supported by the runtime's tool evidence.
@@ -244,21 +311,18 @@ export function unsupportedCompletionClaims(
   }
   if (
     options.requiresRenderEvidence &&
-    claimsSuccess(text, /\b(?:render(?:s|ed)?|mount(?:s|ed)?|shows? the new)\b/i)
+    successClaims(text, /\b(?:render(?:s|ed)?|mount(?:s|ed)?|shows? the new)\b/i).length > 0
   ) {
     if (!results.some(isRenderEvidence)) {
-      warnings.push(
-        "the draft claims a rendered presentation worked, but no browser/render verification was recorded",
-      );
+      warnings.push("Browser rendering was not verified for the final app state.");
     }
   }
-  if (claimsSuccess(text, /\b(?:launch(?:es|ed)?|starts?|serves?)\b/i)) {
-    const runtimeSmoke = results.some(isRuntimeSmoke);
-    if (!runtimeSmoke) {
-      warnings.push(
-        "the draft claims a launch/render path worked, but recorded smoke evidence did not reach that runtime path",
-      );
-    }
+  for (const claim of successClaims(
+    text,
+    /\b(?:launch(?:es|ed)|start(?:s|ed)|serves|(?:launch|startup)\s+(?:pass(?:es|ed)?|succeed(?:s|ed)?|works?))\b/i,
+  )) {
+    const gap = launchGap(claim, results);
+    if (gap && !warnings.includes(gap)) warnings.push(gap);
   }
   if (lower.includes("pre-existing") || lower.includes("preexisting")) {
     const failed = results.some((result) => !result.ok && !result.baseline);
@@ -294,7 +358,7 @@ export function completionAuditReminder(args: {
     "Use observable behavior and direct implementation inspection as evidence. Comments, filenames, imports, component presence, handler counts, grep counts, compilation, and tests that only assert exports, symbol types, presence, or static strings are source-shape proxies; they do not prove the promised behavior or design. A visual/UI/layout requirement cannot be marked passed without browser/render verification such as render_check (a bundled headless-browser probe that launches the app and inspects the rendered page) or an existing Playwright/Cypress suite. A server-start smoke proves launch only; fetching HTML proves transport only. Neither proves that the page loaded its modules and rendered the changed presentation. When a requirement calls for shared behavior or a headless controller, raw setters/refs, repeated state transitions, duplicated derived expressions, and duplicated completion/dispatch chains in consumers still count as behavior duplication even if named handlers exist only once.",
     "Behavioral acceptance must exercise the promised transition: after reload/remount assert the restored model AND assistant conversation, while a controlled stream is pending assert busy state, and after content begins assert the requested thinking visibility. API mocks must match documented or observed response fields and framing; do not invent a field and then validate the implementation against that same invention. A test title is not evidence that its body checks the named behavior.",
     "Run known independent reads, searches, and checks together in one tool-call batch. Keep sequential calls only where one result determines the next target. This audit is not a fresh repository exploration. Do not create temporary servers, extra smoke-test files, or new test infrastructure solely to manufacture audit evidence. If the existing tools cannot prove a claim, qualify the claim instead of building a new harness.",
-    "Verification commands must preserve the verifier's exit status: run the verifier alone, or use `status=$?; ...; exit $status` when cleanup/output shaping is required. `echo EXIT=$?` followed by another command is not sufficient. Use `smoke_run` for launch claims and `render_check` for browser/render claims so Cleetus can record the evidence; do not start a server or probe localhost through `bash`. Do not treat --help, argument acceptance, imports, compilation, or a no-provider exit as runtime proof.",
+    "Verification commands must preserve the verifier's exit status: run the verifier alone, or use `status=$?; ...; exit $status` when cleanup/output shaping is required. `echo EXIT=$?` followed by another command is not sufficient. Use `render_check` with launchCommand and url to verify a web launch and the rendered page in one call. For an HTTP server without a UI use `smoke_run` with readyUrl to verify server readiness. Reuse evidence for the same command and endpoint. A process that stayed alive only establishes liveness. Do not start a server or probe localhost through `bash`, or treat --help, argument acceptance, imports, compilation, or a no-provider exit as runtime proof.",
     "Never use git stash, git reset, or git checkout to establish a baseline or clean the worktree. Use a non-mutating isolated copy/archive when available; otherwise leave the failure unclassified and report that limitation. Prefix the verifier inside that isolated copy with `CLEETUS_VERIFICATION_BASELINE=1` so Cleetus records it as baseline evidence. Do not call a failure pre-existing without that recorded isolated-baseline run. Report only evidence actually produced by tools.",
   ];
   if (changedPaths.length > 0) {
