@@ -88,9 +88,10 @@ test("numbered diagnostic probes warn, then stop only after a second unchanged s
       { name: "bash", args: { command: `console.log('replay${n}:', result)` } },
       { ok: true, output: `replay${n}: {${value}}` },
     );
-  for (let n = 1; n < 8; n++) expect(observe(n)).toBeNull();
+  expect(observe(1)).toBeNull();
+  for (let n = 2; n < 8; n++) expect(observe(n)).toEqual({ kind: "repeat", count: n });
   expect(observe(8)).toEqual({ kind: "warn", count: 8 });
-  for (let n = 9; n < 16; n++) expect(observe(n)).toBeNull();
+  for (let n = 9; n < 16; n++) expect(observe(n)).toEqual({ kind: "repeat", count: n });
   expect(observe(16)).toEqual({ kind: "stop", count: 16 });
 });
 
@@ -101,12 +102,14 @@ test("numbered diagnostic probes reset on a changed result or successful edit", 
       { name: "bash", args: { command: `console.log('replay${n}:', result)` } },
       { ok: true, output: `replay${n}: ${value}` },
     );
-  for (let n = 1; n <= 7; n++) expect(probe(n, "unchanged")).toBeNull();
+  for (let n = 1; n <= 7; n++)
+    expect(probe(n, "unchanged")?.kind ?? null).toBe(n === 1 ? null : "repeat");
   expect(probe(8, "changed")).toBeNull();
   expect(
     guard.observe({ name: "edit_file", args: { path: "src/app.ts" } }, { ok: true }),
   ).toBeNull();
-  for (let n = 9; n <= 15; n++) expect(probe(n, "changed")).toBeNull();
+  for (let n = 9; n <= 15; n++)
+    expect(probe(n, "changed")?.kind ?? null).toBe(n === 9 ? null : "repeat");
 });
 
 test("ordinary commands and changing probe values do not trigger the numbered probe guard", () => {
@@ -123,6 +126,41 @@ test("ordinary commands and changing probe values do not trigger the numbered pr
         { name: "bash", args: { command: `console.log('probe${n}:', result)` } },
         { ok: true, output: `probe${n}: value ${n}` },
       ),
+    ).toBeNull();
+  }
+});
+
+test("scratch tests only repeat unchanged bodies and output in the same directory", () => {
+  const guard = new RepeatedProbeGuard(2);
+  const probe = (n: number, source: string, value: string, cwd = ".") => {
+    const file = `inspect-${n}.test.js`;
+    return guard.observe(
+      {
+        name: "bash",
+        args: {
+          cwd,
+          command: `cat > '${file}' <<'EOF'\n${source}\nEOF\nbun test "${file}" 2>&1 | tail -6; rc=$?; rm -- '${file}'; exit $rc`,
+        },
+      },
+      {
+        ok: true,
+        output: `${file}:\n${value}\n(pass) inspect [${n}.1ms]\nRan 1 test across 1 file. [${n}.2ms]`,
+      },
+    );
+  };
+  expect(probe(1, "inspect(first)", "value: 1")).toBeNull();
+  expect(probe(2, "inspect(first)", "value: 1")).toEqual({ kind: "warn", count: 2 });
+  expect(probe(3, "inspect(second)", "value: 1")).toBeNull();
+  expect(probe(4, "inspect(second)", "value: 2")).toBeNull();
+  expect(probe(5, "inspect(second)", "value: 2", "other-project")).toBeNull();
+
+  // Ordinary test files can share a test title and result while testing different code.
+  for (let n = 1; n <= 8; n++) {
+    expect(
+      guard.observe(bashCall(`bun test feature-${n}.test.js`), {
+        ok: true,
+        output: `feature-${n}.test.js:\n(pass) works [1.1ms]`,
+      }),
     ).toBeNull();
   }
 });

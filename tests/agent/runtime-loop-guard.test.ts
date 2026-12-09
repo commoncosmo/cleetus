@@ -287,6 +287,76 @@ test("repeated successful numbered probes stop with recovery advice after warnin
   ).toBe(1);
 });
 
+test("renaming the same Scwrote debug test does not count as progress", async () => {
+  const suite = "bun test site.test.js 2>&1 | tail -30";
+  // The Scwrote turn kept re-creating this probe with a fresh name after the actual suite failed.
+  const probe = [
+    "import { test, beforeAll } from 'bun:test';",
+    "import { GlobalRegistrator } from '@happy-dom/global-registrator';",
+    "GlobalRegistrator.register();",
+    "beforeAll(async () => {",
+    "  const indexHtml = await Bun.file('./index.html').text();",
+    "  document.documentElement.innerHTML = indexHtml;",
+    "});",
+    "test('dbg', () => {",
+    "  const h = document.querySelectorAll('.features h3')[0];",
+    "  console.log('len:', h.textContent.length);",
+    "  console.log('bytes:', [...Buffer.from(h.textContent, 'utf8')].join(','));",
+    "});",
+  ].join("\n");
+  let calls = 0;
+  const provider: Provider = {
+    listModels: async () => [{ id: "m" }],
+    embed: async () => [0],
+    async *chat() {
+      const round = calls++;
+      const file = `dbg${round + 14}.test.js`;
+      const command =
+        round === 0
+          ? suite
+          : `cat > ${file} <<'EOF'\n${probe}\nEOF\nbun test ${file} 2>&1 | grep -A3 '${file}:'; rm ${file}`;
+      yield { type: "tool-call", call: { id: `c${round}`, name: "bash", args: { command } } };
+      yield { type: "finish", reason: "tool-calls" };
+    },
+  };
+  const bashTool: Tool = {
+    ...failingBash,
+    run: async (args) => {
+      const { command } = args as { command: string };
+      if (command === suite) {
+        return {
+          ok: false,
+          errorMessage: "(fail) feature section highlights key features\n3 pass\n1 fail",
+        };
+      }
+      const file = command.match(/dbg\d+\.test\.js/)?.[0];
+      return {
+        ok: true,
+        output: `${file}:\nlen: 22\nbytes: 89,111,117,114\n(pass) dbg [1.${calls}ms]`,
+      };
+    },
+  };
+  const runtime = makeRuntime(provider, () => DEFAULT_LOOP_GUARD, 30, bashTool);
+  const result = await runtime.runTurn("S", "Fix the redesigned Scwrote website tests.");
+
+  expect(calls).toBe(17);
+  expect(result.stoppedReason).toBe("no_progress");
+  expect(result.unproductiveToolCalls).toBe(15);
+  expect(result.verificationResults).toContainEqual(
+    expect.objectContaining({ key: "bash:bun test site.test.js", ok: false }),
+  );
+  expect(result.verificationResults).toHaveLength(2);
+  expect(
+    log
+      .query("S")
+      .filter(
+        (event) =>
+          event.type === "notice" &&
+          (event.payload as { kind?: string }).kind === "repeated_probe_warning",
+      ),
+  ).toHaveLength(1);
+});
+
 test("read-only package.json inspections warn and stop even when every command differs", async () => {
   let rounds = 0;
   let warningSeen = false;

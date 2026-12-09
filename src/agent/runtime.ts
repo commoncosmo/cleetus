@@ -4887,17 +4887,22 @@ export class AgentRuntime {
             if (auditRepairStarted && verificationKey && !maskedVerification)
               auditRepairVerified = true;
           }
-          if (verificationKey) {
+          const lgCfg = this.opts.loopGuard?.();
+          // Compare the diagnostic output before adding filename-specific verification metadata.
+          const probe = lgCfg?.enabled ? repeatedProbeGuard.observe(call, result) : null;
+          if (verificationKey && !probe) {
             const status = `\nVerification record: ${JSON.stringify({ check: verificationKey, editEpoch: trackedEditEpoch, reused: Boolean(cachedVerification), ...(result.verification ?? {}) })}`;
             if (result.ok) result.output = (result.output ?? "") + status;
             else result.errorMessage = (result.errorMessage ?? "verification failed") + status;
           }
-          const codingObservation = !cachedVerification
-            ? codingProgress?.observe(call, result, maskedVerification ? null : verificationKey)
-            : undefined;
+          const codingObservation =
+            !cachedVerification && !probe
+              ? codingProgress?.observe(call, result, maskedVerification ? null : verificationKey)
+              : undefined;
           if (codingProgress)
             this.codingCheckpoints.set(sessionId, codingProgress.snapshot().slice(0, 1800));
           const toolMadeProgress =
+            !probe &&
             !cachedVerification &&
             retrievalToolMadeProgress(turnRetrievalKind, call.name, result) &&
             codingObservation?.madeProgress !== false;
@@ -5127,7 +5132,7 @@ export class AgentRuntime {
             }
           }
           log.append({ sessionId, type: "tool_call_end", payload: { call, ...result } });
-          if (verificationKey) {
+          if (verificationKey && !probe) {
             const maskedExit = maskedVerification && !result.exitStatusPreserved;
             const previousVerification = verificationResults.get(verificationKey);
             const baseline = verificationKey.endsWith(":baseline");
@@ -5411,7 +5416,6 @@ export class AgentRuntime {
               });
             }
           }
-          const lgCfg = this.opts.loopGuard?.();
           if (lgCfg?.enabled) {
             let guard = this.loopGuardBySession.get(sessionId);
             if (!guard) {
@@ -5447,12 +5451,8 @@ export class AgentRuntime {
                 },
               });
             }
-            const probe = repeatedProbeGuard.observe(
-              { name: call.name, args: call.args },
-              { ok: result.ok, output: result.output },
-            );
             if (probe?.kind === "warn") {
-              const message = `The last ${probe.count} numbered diagnostic probes returned the same result. Stop changing only the probe label. Compare the result with the expected behavior, then change the implementation or test, run a materially different check, or report what remains unresolved.`;
+              const message = `The last ${probe.count} diagnostic probes returned the same result. A new filename or label does not change the evidence. Compare the result with the expected behavior, then change the implementation or test, run a materially different check, or report what remains unresolved.`;
               entry.content = `${entry.content}\n\n<loop-warning>\n${message}\n</loop-warning>`;
               log.append({
                 sessionId,
@@ -5464,6 +5464,7 @@ export class AgentRuntime {
               repeatedProbeAdvice = repeatedProbeRecoveryAdvice(
                 String((call.args as { command?: unknown } | null)?.command ?? ""),
               );
+              resolvedCallIds.add(call.id);
               break;
             }
             if (thrashRepeats > 0) {
@@ -5702,7 +5703,19 @@ export class AgentRuntime {
           break;
         }
 
-        if (thrashStop || hiddenStop || repeatedProbeStop > 0) break;
+        if (repeatedProbeStop > 0) {
+          for (const call of pendingToolCalls) {
+            if (!resolvedCallIds.has(call.id)) {
+              history.push({
+                role: "tool",
+                toolCallId: call.id,
+                content: "Skipped because the repeated diagnostic stopped the turn.",
+              });
+            }
+          }
+          break;
+        }
+        if (thrashStop || hiddenStop) break;
 
         const inspectionLoop = !completionAuditRequested ? inspectionGuard?.finishRound() : null;
         if (inspectionLoop?.kind === "stop") {
@@ -5884,7 +5897,7 @@ export class AgentRuntime {
           const note =
             repeatedInspectionStop > 0
               ? `Stopped: at least ${repeatedInspectionStop} inspections repeated evidence, and the loop continued after a warning. Existing work is preserved. Continue from the evidence already gathered and make one targeted change, or identify the specific blocker.`
-              : `Stopped: ${repeatedProbeStop} numbered diagnostic probes returned the same result without an intervening change. Existing work is preserved. Suggested fix: ${repeatedProbeAdvice}`;
+              : `Stopped: ${repeatedProbeStop} diagnostic probes returned the same result without an intervening change. Existing work is preserved. ${repeatedProbeAdvice}`;
           history.push({ role: "assistant", content: note });
           log.append({
             sessionId,
