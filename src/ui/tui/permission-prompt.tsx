@@ -285,6 +285,11 @@ export function PermissionPrompt({
           <Text>[y] Allow once · [n] Deny · [!] Save exact deny</Text>
           <Text>[1] {GIT_PERMISSION_LABELS.exact}</Text>
           <Text>[2] {GIT_PERMISSION_LABELS[gitRequest.group]}</Text>
+          {gitRequest.group === "normal" && (
+            <Box marginLeft={4}>
+              <Text color={t.dim}>{GIT_PERMISSION_DETAILS.normal}</Text>
+            </Box>
+          )}
           <Text>[3] {GIT_PERMISSION_LABELS.all} · includes destructive operations</Text>
         </Box>
       )}

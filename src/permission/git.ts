@@ -9,14 +9,14 @@ export type GitPermissionScope = (typeof GIT_PERMISSION_SCOPES)[number];
 
 export const GIT_PERMISSION_LABELS: Record<GitPermissionScope, string> = {
   exact: "This exact Git command",
-  normal: "Normal Git operations",
+  normal: "Routine local Git operations",
   remote: "Remote Git operations",
   destructive: "Destructive Git operations",
   all: "All Git operations (git *)",
 };
 
 export const GIT_PERMISSION_DETAILS: Record<GitPermissionGroup | "all", string> = {
-  normal: "Local inspection, staging, commits, branch creation, checkout, and merge.",
+  normal: "Init, status, diff, log, add, commit,\ncreate or switch branches, and merge.",
   remote: "Clone, fetch, fast-forward pull, and push.",
   destructive: "Includes branch deletion and force push.",
   all: "Includes normal, remote, and destructive operations.",

@@ -14,6 +14,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
+import { stripVTControlCharacters } from "node:util";
 import { Box, Static, Text, render } from "ink";
 import type { Event } from "../../../src/events/types";
 import { gitPermissionRequest } from "../../../src/permission/git";
@@ -510,8 +511,17 @@ async function gitApprovalChoices() {
   );
   try {
     await settle(50);
-    assert.ok(tty.writes.join("").includes("This exact Git command"));
-    assert.ok(tty.writes.join("").includes("All Git operations (git *)"));
+    const firstScreen = stripVTControlCharacters(tty.writes.join(""))
+      .split("\n")
+      .map((line) => line.replace(/^│|│$/g, "").trim())
+      .join("\n");
+    assert.ok(firstScreen.includes("[1] This exact Git command"));
+    assert.ok(
+      firstScreen.includes(
+        "[2] Routine local Git operations\nInit, status, diff, log, add, commit,\ncreate or switch branches, and merge.\n[3] All Git operations (git *)",
+      ),
+      `unexpected first-screen Git options:\n${firstScreen}`,
+    );
     stdin.write("3");
     await settle(60);
     assert.equal(actions.length, 0, "selecting All Git must still require a scope choice");
