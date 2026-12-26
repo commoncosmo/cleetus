@@ -1,18 +1,25 @@
 import type { Message } from "../../providers/types";
 import { estimateTokens } from "./budget";
 
-/** Rough token cost of one message: content plus any tool-call names/args. */
-export function messageTokens(m: Message): number {
+/** Rough token cost of one message: content plus any tool-call names/args. `withReasoning` also
+ *  charges retained reasoning, for families whose template renders it on every earlier turn. */
+export function messageTokens(m: Message, withReasoning = false): number {
   let t = estimateTokens(m.content);
+  if (withReasoning && m.role === "assistant" && m.reasoning) t += estimateTokens(m.reasoning);
   for (const c of m.toolCalls ?? [])
     t += estimateTokens(c.name) + estimateTokens(JSON.stringify(c.args));
   return t;
 }
 
 /** Sum messageTokens over history[from, to). */
-export function sumTokens(history: Message[], from: number, to: number): number {
+export function sumTokens(
+  history: Message[],
+  from: number,
+  to: number,
+  withReasoning = false,
+): number {
   let t = 0;
-  for (let i = from; i < to; i++) t += messageTokens(history[i]!);
+  for (let i = from; i < to; i++) t += messageTokens(history[i]!, withReasoning);
   return t;
 }
 
@@ -41,11 +48,12 @@ export function computeRecentBoundary(
   history: Message[],
   recentTokens: number,
   reservedIndex = -1,
+  withReasoning = false,
 ): number {
   let total = 0;
   let boundary = history.length;
   for (let i = history.length - 1; i >= 0; i--) {
-    const t = i === reservedIndex ? 0 : messageTokens(history[i]!);
+    const t = i === reservedIndex ? 0 : messageTokens(history[i]!, withReasoning);
     // Always keep the newest message (boundary still === history.length); after that, stop
     // once adding another message would exceed the recent-token reserve.
     if (boundary < history.length && total + t > recentTokens) break;

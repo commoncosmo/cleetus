@@ -1,5 +1,5 @@
 import { CleetusError } from "../lib/errors";
-import { detectFamily, recoverToolCalls } from "./families";
+import { type FamilyAdapter, detectFamily, recoverToolCalls } from "./families";
 import { fallbackStopSequences } from "./families/registry";
 import { fallbackParams } from "./families/shape";
 import { fetchMetadata } from "./metadata";
@@ -125,6 +125,18 @@ function responseFormat(opts: OpenAICompatOpts, req: ChatOptions): unknown {
   };
 }
 
+/** Effort value for the request body. Families with their own levels get them mapped here as well as
+ *  in applyEffort, because a provider can resolve the family from a label applyEffort never saw
+ *  (Strata aliases). Those templates also reject an effort level alongside disabled thinking. */
+function wireReasoningEffort(
+  req: ChatOptions,
+  family: FamilyAdapter | null,
+  thinkingDisabled: boolean,
+): ChatOptions["reasoningEffort"] {
+  if (!req.reasoningEffort || !family?.wireEffort) return req.reasoningEffort;
+  return thinkingDisabled ? undefined : family.wireEffort(req.reasoningEffort);
+}
+
 export async function* chatOpenAI(
   opts: OpenAICompatOpts,
   req: ChatOptions,
@@ -134,7 +146,12 @@ export async function* chatOpenAI(
   // Enabled-but-unmatched: an unrecognized local model (renamed/merged GGUF) gets a
   // conservative default profile instead of nothing — see fallbackParams/fallbackStopSequences.
   const unknownFamily = familyEnabled && family === null;
-  const sampling = family?.defaultParams() ?? (unknownFamily ? fallbackParams() : {});
+  // llama.cpp thinking templates can bypass grammar enforcement. Disable thinking only for
+  // constrained output; ordinary chats retain the model/server's configured reasoning mode.
+  const thinkingDisabled = opts.responseFormatStyle === "llama.cpp" && !!req.responseFormat;
+  const sampling =
+    family?.defaultParams({ thinking: !thinkingDisabled }) ??
+    (unknownFamily ? fallbackParams() : {});
   const body = {
     model: req.model,
     messages: family
@@ -153,15 +170,10 @@ export async function* chatOpenAI(
     // dropped by JSON.stringify, so families without stop sequences are unaffected.
     stop: family?.stopSequences ?? (unknownFamily ? fallbackStopSequences() : undefined),
     // undefined → dropped by JSON.stringify, preserving prior behavior for callers that don't set it.
-    reasoning_effort: req.reasoningEffort,
+    reasoning_effort: wireReasoningEffort(req, family, thinkingDisabled),
     // Constrained decoding (WS4). undefined → dropped by JSON.stringify, like `stop`.
     response_format: responseFormat(opts, req),
-    // llama.cpp thinking templates can bypass grammar enforcement. Disable thinking only for
-    // constrained output; ordinary chats retain the model/server's configured reasoning mode.
-    chat_template_kwargs:
-      opts.responseFormatStyle === "llama.cpp" && req.responseFormat
-        ? { enable_thinking: false }
-        : undefined,
+    chat_template_kwargs: thinkingDisabled ? { enable_thinking: false } : undefined,
     tools:
       opts.omitToolsWithResponseFormat && req.responseFormat
         ? undefined

@@ -458,7 +458,7 @@ package_manager:
 # Model-family adapter (recovers native tool-call formats, per-family sampling)
 model_family:
   enabled: true
-  # override: qwen            # gpt-oss | qwen | gemma | granite (else auto-detected)
+  # override: qwen            # gpt-oss | qwen4 | qwen | gemma | granite (else auto-detected)
 
 # Plan-or-go pre-turn prompt on build requests
 plan_or_go:
@@ -572,7 +572,7 @@ ui:
 | `permissions_disabled` | `false` | `true` disables all permission prompts (same as `--fuckit`). |
 | `max_tool_loops` | `0` | Optional model round-trip safety limit; `0` means unlimited. |
 | `default_persona` | `coding` | System-prompt persona: `coding`/`chat`/`concise`/`general`/`security`. Security is review-first and evidence-based; it does not change permissions or sandbox enforcement. |
-| `default_effort` | `medium` | Reasoning effort dial: `low`/`medium`/`high`/`xhigh` (`xhigh` is honored only by models that support it, e.g. Muse; elsewhere it clamps to `high`). |
+| `default_effort` | `medium` | Reasoning effort dial: `low`/`medium`/`high`/`xhigh` (`xhigh` is honored only by models that support it, e.g. Muse and Qwen4; elsewhere it clamps to `high`). |
 | `default_personality` | `neutral` | Voice overlay: `neutral`/`cleetus`/`bofh`. |
 | `personality_correction` | `false` | When `true`, a non-neutral personality runs a bounded prose-only rewrite pass (one extra model call) if the finished draft lacks the active voice. Off by default; the overlay and per-turn reminder still apply the voice on the first pass. |
 | `mcp_servers` | `{}` | MCP servers to connect at startup (see MCP servers). |
@@ -661,7 +661,7 @@ agents, so their effects also depend on the MCP service and existing permissions
 | Key | Default | Meaning |
 |---|---|---|
 | `enabled` | `true` | Recover native tool-call formats + per-family sampling. |
-| `override` | auto-detect | Force a family: `gpt-oss`/`qwen`/`gemma`/`granite`. |
+| `override` | auto-detect | Force a family: `gpt-oss`/`qwen4`/`qwen`/`gemma`/`granite`. Use `qwen4`, not `qwen`, for a renamed Qwen4 model. |
 
 **`plan_or_go`**
 
@@ -1203,8 +1203,11 @@ through the prompt, a system-prompt line — gpt-oss gets a harmony `Reasoning: 
 line, and Muse models (`Muse-Glimmer`, `Muse-Spark`, …) get a `Reasoning strength:
 <level>` line.
 
-`xhigh` is an extended tier that only some models honor (e.g. Muse); on every other
+`xhigh` is an extended tier that only some models honor (e.g. Muse, Qwen4); on every other
 model it clamps to `high` on the wire, so it is always safe to select.
+
+Qwen4 has no `medium` level and its chat template rejects one, so cleetus sends `medium` as
+`high`, the model's own default. `low`, `high`, and `xhigh` are sent as they are.
 
 Set the starting level in config (default `medium`):
 

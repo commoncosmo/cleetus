@@ -137,7 +137,7 @@ export type RawHooks = z.infer<typeof HooksSchema>;
 
 export const ModelFamilyObjectSchema = z.object({
   enabled: z.boolean().optional(),
-  override: z.enum(["gpt-oss", "qwen", "gemma", "granite"]).optional(),
+  override: z.enum(["gpt-oss", "qwen4", "qwen", "gemma", "granite"]).optional(),
 });
 
 export type RawModelFamily = z.infer<typeof ModelFamilyObjectSchema>;

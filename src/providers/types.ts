@@ -44,7 +44,7 @@ export interface Message {
   images?: ImageRef[];
   toolCalls?: ToolCall[];
   toolCallId?: string;
-  /** Assistant chain-of-thought retained for gpt-oss CoT pass-through (facet #4). */
+  /** Assistant chain-of-thought retained for families that send it back (gpt-oss, qwen4). */
   reasoning?: string;
 }
 
@@ -68,8 +68,9 @@ export interface ChatOptions {
   maxOutputTokens?: number;
   /** Family-adapter settings threaded from config; undefined → treated as enabled. */
   modelFamily?: { enabled?: boolean; override?: ModelFamilyName };
-  /** Reasoning-effort dial → OpenAI `reasoning_effort`. Omitted from the body when undefined. */
-  reasoningEffort?: "low" | "medium" | "high";
+  /** Reasoning-effort dial → OpenAI `reasoning_effort`. Omitted from the body when undefined.
+   *  `xhigh` is set only for a family whose template accepts it (see FamilyAdapter.wireEffort). */
+  reasoningEffort?: "low" | "medium" | "high" | "xhigh";
   /** Constrained decoding: when present, the request carries OpenAI-compat
    *  `response_format: {type: "json_schema"}` so the completion must satisfy `schema`.
    *  kind "tool-call": the content is the tool-call envelope — the provider synthesizes a

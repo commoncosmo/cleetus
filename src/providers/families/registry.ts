@@ -1,9 +1,20 @@
 import type { EffortLevel } from "../../agent/effort";
-import { SAMPLING, buildMessagesDefault, buildMessagesGemma, buildMessagesGptOss } from "./shape";
+import {
+  QWEN4_NON_THINKING_SAMPLING,
+  SAMPLING,
+  buildMessagesDefault,
+  buildMessagesGemma,
+  buildMessagesGptOss,
+  buildMessagesQwen4,
+} from "./shape";
 import type { FamilyAdapter } from "./types";
 
 /** Harmony exposes low/medium/high only; the Muse-specific `xhigh` clamps to `high`. */
 const harmonyLevel = (level: EffortLevel): string => (level === "xhigh" ? "high" : level);
+
+/** Qwen4's template accepts low/high/xhigh/off and raises on anything else, so an unmapped `medium`
+ *  (the dial's default) fails the request. `high` is the model's own default level. */
+const qwen4Level = (level: EffortLevel): EffortLevel => (level === "medium" ? "high" : level);
 
 /** The supported families, in detection order. Substring match is case-insensitive.
  *  defaultParams() returns a COPY so callers can't mutate the shared SAMPLING table. */
@@ -15,6 +26,20 @@ export const FAMILIES: FamilyAdapter[] = [
     buildMessages: buildMessagesGptOss,
     preferredFormat: "harmony",
     reasoningDirective: (level) => `Reasoning: ${harmonyLevel(level)}`,
+  },
+  {
+    // Must precede `qwen`, whose substring match also claims Qwen4 ids.
+    name: "qwen4",
+    // `Qwen/Qwen4-35B-A3B`, `qwen4:35b`, `qwen4-35b-a3b-q4_k_m.gguf`, "Qwen 4 …" labels. The
+    // lookahead keeps parameter counts (`qwen-4b`) and longer numbers out; `qwen3-4b` never matches.
+    matches: (id) => /qwen[\s._-]?4(?![\db])/i.test(id),
+    defaultParams: (opts) => ({
+      ...(opts?.thinking === false ? QWEN4_NON_THINKING_SAMPLING : SAMPLING.qwen4),
+    }),
+    buildMessages: buildMessagesQwen4,
+    preferredFormat: "qwen-xml",
+    wireEffort: qwen4Level,
+    preservesThinking: true,
   },
   {
     name: "qwen",
