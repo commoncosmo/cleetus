@@ -19,12 +19,18 @@ function imageParts(images: ImageRef[]): Array<Record<string, unknown>> {
 
 /** Serialize a cleetus Message to an OpenAI-compatible wire message.
  *  `includeReasoning` attaches the assistant turn's chain-of-thought as a `reasoning`
- *  field (gpt-oss CoT pass-through, facet #4); servers that don't expect it ignore it. */
-export function toOpenAIMessage(m: Message, opts?: { includeReasoning?: boolean }): unknown {
+ *  field (gpt-oss CoT pass-through, facet #4); servers that don't expect it ignore it.
+ *  `includeReasoningContent` also attaches it as `reasoning_content`, the only input name some
+ *  servers read. */
+export function toOpenAIMessage(
+  m: Message,
+  opts?: { includeReasoning?: boolean; includeReasoningContent?: boolean },
+): unknown {
   if (m.role === "tool") return { role: "tool", tool_call_id: m.toolCallId, content: m.content };
   const extra: Record<string, unknown> = {};
   if (opts?.includeReasoning && m.role === "assistant" && m.reasoning) {
     extra.reasoning = m.reasoning;
+    if (opts.includeReasoningContent) extra.reasoning_content = m.reasoning;
   }
   if (m.toolCalls?.length) {
     return {

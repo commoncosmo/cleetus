@@ -78,3 +78,12 @@ test("protectFreshestToolResult never moves the boundary forward", () => {
   const h: Message[] = [_u("q"), _a("call"), _tool("r")];
   expect(protectFreshestToolResult(h, 1)).toBe(1); // boundary already at/before parent → unchanged
 });
+
+test("reasoning is charged only when the caller says it is sent", () => {
+  const m: Message = { role: "assistant", content: "x".repeat(40), reasoning: "r".repeat(400) };
+  expect(messageTokens(m)).toBe(10);
+  expect(messageTokens(m, true)).toBe(110);
+  expect(sumTokens([m, m], 0, 2, true)).toBe(220);
+  expect(computeRecentBoundary([m, m, m], 120)).toBe(0);
+  expect(computeRecentBoundary([m, m, m], 120, -1, true)).toBe(2);
+});

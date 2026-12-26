@@ -22,7 +22,7 @@ import { detectMalformedToolPath, extractGuardedPath } from "../permission/malfo
 import { pathEscapesProject, rawToolPath, resolveReadTarget } from "../permission/path-guard";
 import type { Decision } from "../permission/types";
 import { PATH_READING_TOOLS, PATH_WRITING_TOOLS } from "../permission/types";
-import { stripToolCallMarkup } from "../providers/families";
+import { detectFamily, stripToolCallMarkup } from "../providers/families";
 import type { ProviderRegistry } from "../providers/registry";
 import {
   NoResponseFormatMemo,
@@ -1205,6 +1205,13 @@ export class AgentRuntime {
     };
   }
 
+  /** Whether `model`'s family renders earlier reasoning on every turn, so it must be kept on final
+   *  answers and charged to the context budget. */
+  private preservesThinking(model: string): boolean {
+    if (this.opts.modelFamily?.enabled === false) return false;
+    return detectFamily(model, this.opts.modelFamily?.override)?.preservesThinking === true;
+  }
+
   /** Build the messages to send: [system, digest?, recent tail], using WATERMARK (hysteresis)
    *  trimming with a PERSISTED, FROZEN per-session boundary. The boundary only ever advances
    *  when the live tail crosses the high-water mark; until then the prompt prefix is
@@ -1241,6 +1248,7 @@ export class AgentRuntime {
         }
       : null;
     const systemPrompt = [baseSystemPrompt, toolHints].filter(Boolean).join("\n\n");
+    const withReasoning = this.preservesThinking(model);
     const configured = this.opts.context?.() ?? DEFAULT_CONTEXT;
     const profile = this.opts.modelProfile?.(model, providerName);
     const cfg = {
@@ -1326,7 +1334,7 @@ export class AgentRuntime {
 
     const reservedIndex = keptUser ? liveStart : -1;
     const tailTokens =
-      sumTokens(boundedHistory, state.boundaryIndex, boundedHistory.length) -
+      sumTokens(boundedHistory, state.boundaryIndex, boundedHistory.length, withReasoning) -
       (originating && reservedIndex >= state.boundaryIndex ? messageTokens(originating) : 0);
     // `budget` already excludes the system prompt, digest, response reserve, and the kept user
     // message (see computeBudget), so it is the allowance for the history tail alone. Trim
@@ -1336,7 +1344,7 @@ export class AgentRuntime {
     if (tailTokens > high) {
       const newBoundary = protectFreshestToolResult(
         history,
-        computeRecentBoundary(boundedHistory, budget * lowFrac, reservedIndex),
+        computeRecentBoundary(boundedHistory, budget * lowFrac, reservedIndex, withReasoning),
       );
       if (newBoundary > state.boundaryIndex) {
         const slice = boundedHistory.slice(state.digest.coveredThroughIndex, newBoundary);
@@ -1411,7 +1419,7 @@ export class AgentRuntime {
     const safeInputLimit = safeAssembledInputLimit(contextLength);
     if (
       safeInputLimit !== undefined &&
-      sumTokens(assembled, 0, assembled.length) + toolSchemaTokens > safeInputLimit
+      sumTokens(assembled, 0, assembled.length, withReasoning) + toolSchemaTokens > safeInputLimit
     ) {
       const system = systemPrompt ? [{ role: "system" as const, content: systemPrompt }] : [];
       const fixedTokens =
@@ -1422,7 +1430,12 @@ export class AgentRuntime {
       const recentBudget = Math.max(128, safeInputLimit - fixedTokens);
       const recentBoundary = protectFreshestToolResult(
         tail,
-        computeRecentBoundary(tail, recentBudget, reservedIndex - state.boundaryIndex),
+        computeRecentBoundary(
+          tail,
+          recentBudget,
+          reservedIndex - state.boundaryIndex,
+          withReasoning,
+        ),
       );
       const recent = tail.slice(recentBoundary).filter((message) => message !== keptUser);
       assembled = [
@@ -1432,7 +1445,8 @@ export class AgentRuntime {
         ...(keptUser ? [keptUser] : []),
         ...recent,
       ];
-      const fittedTokens = sumTokens(assembled, 0, assembled.length) + toolSchemaTokens;
+      const fittedTokens =
+        sumTokens(assembled, 0, assembled.length, withReasoning) + toolSchemaTokens;
       this.opts.log.append({
         sessionId,
         type: "notice",
@@ -1466,11 +1480,12 @@ export class AgentRuntime {
       lowWaterTokens: budget * lowFrac,
       ...reserves,
       digestTokens,
-      assembledInputTokens: sumTokens(assembled, 0, assembled.length) + toolSchemaTokens,
+      assembledInputTokens:
+        sumTokens(assembled, 0, assembled.length, withReasoning) + toolSchemaTokens,
       liveToolResultChars: liveCap,
       deepToolResultChars: cfg.maxDeepToolResultChars,
     };
-    this.maybeWarnInputSize(sessionId, state, assembled, cfg, contextLength);
+    this.maybeWarnInputSize(sessionId, state, assembled, cfg, contextLength, withReasoning);
     return assembled;
   }
 
@@ -1504,8 +1519,12 @@ export class AgentRuntime {
     const history = this.getHistory(sessionId);
     const cfg = this.opts.context?.() ?? DEFAULT_CONTEXT;
     const state = this.trimBySession.get(sessionId) ?? this.emptyTrimState();
+    // Resolve the active provider/model the same way the turn loop does.
+    const choice = this.opts.router.select({ turnIndex: 0, messages: history }).choice;
+    const withReasoning = this.preservesThinking(choice.model);
     const before =
-      sumTokens(history, state.boundaryIndex, history.length) + estimateTokens(state.digest.text);
+      sumTokens(history, state.boundaryIndex, history.length, withReasoning) +
+      estimateTokens(state.digest.text);
 
     // Keep a recent verbatim reserve; fold everything older (including completed round-trips of
     // the current live turn). Mirrors assembleMessages' low-water target without needing the
@@ -1517,7 +1536,10 @@ export class AgentRuntime {
         maxBudgetTokens: cfg.maxBudgetTokens,
       }) * cfg.trimLowWater,
     );
-    const newBoundary = protectFreshestToolResult(history, computeRecentBoundary(history, reserve));
+    const newBoundary = protectFreshestToolResult(
+      history,
+      computeRecentBoundary(history, reserve, -1, withReasoning),
+    );
     if (newBoundary <= state.boundaryIndex) {
       return {
         compacted: false,
@@ -1528,8 +1550,6 @@ export class AgentRuntime {
       };
     }
 
-    // Resolve the active provider/model the same way the turn loop does.
-    const choice = this.opts.router.select({ turnIndex: 0, messages: history }).choice;
     const provider = this.opts.providers.get(choice.provider);
     const model = choice.model;
 
@@ -1591,7 +1611,8 @@ export class AgentRuntime {
     this.trimBySession.set(sessionId, state);
 
     const after =
-      sumTokens(history, state.boundaryIndex, history.length) + estimateTokens(state.digest.text);
+      sumTokens(history, state.boundaryIndex, history.length, withReasoning) +
+      estimateTokens(state.digest.text);
     return {
       compacted: true,
       messagesFolded: slice.length,
@@ -1608,10 +1629,11 @@ export class AgentRuntime {
     assembled: Message[],
     cfg: ContextConfig,
     ctxLen: number | undefined,
+    withReasoning: boolean,
   ): void {
     if (state.warned) return;
     const threshold = cfg.warnTokens ?? (ctxLen ? Math.floor(ctxLen * 0.7) : 50000);
-    const total = sumTokens(assembled, 0, assembled.length);
+    const total = sumTokens(assembled, 0, assembled.length, withReasoning);
     if (total < threshold) return;
     state.warned = true;
     const k = Math.round(total / 1000);
@@ -2925,6 +2947,7 @@ export class AgentRuntime {
         // and history is kept consistent via the same terminal-assistant-message path as Fix A.
         let textBuf = "";
         let reasoningText = "";
+        let answeringModel = "";
         let anyRecovered = false;
         const pendingToolCalls: { id: string; name: string; args: unknown }[] = [];
         let finishReason: "stop" | "tool-calls" | "length" | "error" = "stop";
@@ -2981,7 +3004,9 @@ export class AgentRuntime {
           const contextualDecision = router.select({
             ...routeContext,
             contextPressure: {
-              inputTokens: sumTokens(messages, 0, messages.length) + toolSchemaTokens,
+              inputTokens:
+                sumTokens(messages, 0, messages.length, this.preservesThinking(choice.model)) +
+                toolSchemaTokens,
               capacityTokens,
             },
           });
@@ -3295,6 +3320,7 @@ export class AgentRuntime {
             }
             textBuf = res.textBuf;
             reasoningText = res.reasoningBuf;
+            answeringModel = choice.model;
             anyRecovered = res.anyRecovered;
             for (const c of res.toolCalls) pendingToolCalls.push(c);
             finishReason = res.finishReason;
@@ -3479,6 +3505,15 @@ export class AgentRuntime {
 
         if (finishReason !== "tool-calls" || pendingToolCalls.length === 0) {
           let finalText = textBuf;
+          // Keep the thinking behind an answer the model wrote itself, for families that render it
+          // on later turns. Text from a finish pass or a host stop message has no such thinking.
+          const finalReply = (text: string): Message => ({
+            role: "assistant",
+            content: text,
+            ...(reasoningText && text === textBuf && this.preservesThinking(answeringModel)
+              ? { reasoning: reasoningText }
+              : {}),
+          });
           // Routing correctness: only synthesize with the finish-pass (large) model when the turn
           // actually used tools. A no-tool answer from the gather model is already final — re-running
           // the large model on it is the wasteful speed-mode double-response.
@@ -3534,7 +3569,7 @@ export class AgentRuntime {
             !artifactFidelityContinuationRequested
           ) {
             artifactFidelityContinuationRequested = true;
-            history.push({ role: "assistant", content: finalText });
+            history.push(finalReply(finalText));
             history.push({
               role: "user",
               content: [
@@ -3589,7 +3624,7 @@ export class AgentRuntime {
             prematureStopContinuations < continuationLimit
           ) {
             prematureStopContinuations++;
-            history.push({ role: "assistant", content: finalText });
+            history.push(finalReply(finalText));
             history.push(prematureStopNudge(unfinished, premature));
             if (finalText.trim()) {
               log.append({ sessionId, type: "assistant_message", payload: { text: finalText } });
@@ -3669,7 +3704,7 @@ export class AgentRuntime {
               auditModelCalls++;
               return null;
             });
-            history.push({ role: "assistant", content: finalText });
+            history.push(finalReply(finalText));
             history.push({
               role: "user",
               content: `${acceptanceReminder(approvedRequest ? taskRequest : originalUserRequests(history))}\n\n${completionAuditReminder(
@@ -3714,7 +3749,7 @@ export class AgentRuntime {
           ) {
             todoCompletionReconciliationRequested = true;
             todoReconciliationPending = true;
-            history.push({ role: "assistant", content: finalText });
+            history.push(finalReply(finalText));
             history.push({
               role: "user",
               content: `<system-reminder>Your turn is ending while the working todo list you updated still has ${unfinished} unfinished item${unfinished === 1 ? "" : "s"}. Reconcile the full checklist with todo_write before the final summary. If work remains, retain the accurate unfinished statuses and state the concrete limitation; if it is complete, mark the completed items accurately. Do not leave the tracker stale or merely paraphrase it.</system-reminder>`,
@@ -3896,7 +3931,7 @@ export class AgentRuntime {
               payload: { text: turnNotice.text, level: "warn", kind: turnNotice.kind },
             });
           }
-          history.push({ role: "assistant", content: finalText });
+          history.push(finalReply(finalText));
           log.append({
             sessionId,
             type: "assistant_message",

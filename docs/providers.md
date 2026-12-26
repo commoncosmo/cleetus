@@ -67,6 +67,22 @@ probe accepts only models identified as `owned_by: omlx`, so a vLLM server is no
 | `vllm` | `http://localhost:8000` | Explicit configuration only. Uses OpenAI-compatible routes and `/v1/models` (`max_model_len`) for the served context limit. Configure tool/reasoning parsers on the server. |
 | `strata` | `http://localhost:47832` | Explicit configuration. Supports OpenAI streaming, reasoning, tools, and schema recovery. Resolves model families from descriptive labels and reads `/props` for served context when exposed. |
 
+## Qwen4
+
+Cleetus detects Qwen4 from the model ID (or Strata's label) and applies the settings on its model
+card, separately from older Qwen models:
+
+- **Sampling:** temperature 1.0, top_p 0.95, top_k 20, and presence penalty 0. llama.cpp
+  schema-constrained retries turn thinking off, so they use the card's non-thinking values.
+- **Effort:** `medium` is sent as `high`, because Qwen4's chat template accepts only `low`,
+  `high`, `xhigh`, and `off`.
+- **Earlier thinking:** sent back on every assistant turn, as `reasoning_content` and
+  `reasoning`, and counted in the context budget. Long sessions therefore compact sooner than
+  with older Qwen models; raise the served context window if that happens too often.
+
+If you renamed the model so that its ID no longer contains `qwen4`, set
+`model_family.override: qwen4`.
+
 ## Strata
 
 [Strata](https://github.com/Niko1221/Strata) exposes OpenAI-compatible chat and model routes.

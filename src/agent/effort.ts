@@ -62,8 +62,8 @@ export function completeEffortLine(line: string): { display: string; value: stri
 
 /** The value sent on the OpenAI-standard `reasoning_effort` body param, whose enum is
  *  `low|medium|high`. `xhigh` is a family-specific extended tier carried by the prompt directive,
- *  so on the wire it clamps to `high`. */
-function wireEffort(level: EffortLevel): "low" | "medium" | "high" {
+ *  so on the wire it clamps to `high`. Families with their own levels declare `wireEffort` instead. */
+function standardWireEffort(level: EffortLevel): "low" | "medium" | "high" {
   return level === "xhigh" ? "high" : level;
 }
 
@@ -80,7 +80,8 @@ function appendSystemLine(messages: Message[], line: string): Message[] {
 }
 
 /** Decorate a chat request with the active reasoning-effort dial:
- *  - set reasoningEffort (universal OpenAI-standard param, wire-clamped: `xhigh`→`high`) UNLESS the
+ *  - set reasoningEffort (universal OpenAI-standard param, wire-clamped: `xhigh`→`high`, or mapped
+ *    by the family's own `wireEffort`: qwen4 sends `medium` as `high` and keeps `xhigh`) UNLESS the
  *    model can't think — its family declares `supportsReasoning: false` (granite) or it is in the
  *    session `noThink` set (a model that 400'd with "does not support thinking"). Sending it to
  *    those models makes Ollama reject the request, so it is omitted (LM Studio ignores it anyway).
@@ -96,7 +97,7 @@ export function applyEffort(
   const family = detectFamily(req.model, req.modelFamily?.override);
   const supportsReasoning = family?.supportsReasoning !== false && !noThink?.has(req.model);
   const decorated: ChatOptions = supportsReasoning
-    ? { ...req, reasoningEffort: wireEffort(level) }
+    ? { ...req, reasoningEffort: family?.wireEffort?.(level) ?? standardWireEffort(level) }
     : { ...req };
   const directive = family?.reasoningDirective?.(level);
   if (directive) {
